@@ -44,7 +44,7 @@ permissions:
 jobs:
   python-app:
     if: ${{ github.event.repository.private == false }}
-    runs-on: macos-15
+    runs-on: ${{ inputs.target == 'simulator' && 'macos-15' || 'macos-26-intel' }}
     timeout-minutes: 20
     env:
       TARGET: ${{ inputs.target || 'device' }}
@@ -89,14 +89,19 @@ jobs:
           printf 'repository=%s\ntarget=%s\nmodule_set=%s\nlibrary_run=%s\nlibrary_attempt=%s\nlibrary_artifact=%s\nlibrary_sha256=%s\npyconfig_sha256=%s\n' \
             "$REPOSITORY" "$TARGET" "$MODULE_SET" "$LIBRARY_RUN" "$LIBRARY_ATTEMPT" "$artifact" "$LIBRARY_SHA256" "$PYCONFIG_SHA256" > "$CI_EVIDENCE/REQUEST.txt"
 
-      - name: Inspect native ARM64 toolchain and own source
+      - name: Inspect selected host toolchain and own source
         id: preflight
         run: |
           set -euo pipefail
           {
             test "$(uname -s)" = Darwin
-            test "$(uname -m)" = arm64
+            case "$TARGET" in
+              device) test "$(uname -m)" = x86_64 ;;
+              simulator) test "$(uname -m)" = arm64 ;;
+              *) exit 1 ;;
+            esac
             sw_vers
+            uname -m
             xcode-select -p
             xcodebuild -version
             case "$TARGET" in device) sdk=iphoneos ;; simulator) sdk=iphonesimulator ;; esac
