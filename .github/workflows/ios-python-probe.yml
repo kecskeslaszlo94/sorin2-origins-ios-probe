@@ -11,6 +11,7 @@ on:
         options:
           - core
           - base7
+          - game_boot
 
 permissions:
   contents: read

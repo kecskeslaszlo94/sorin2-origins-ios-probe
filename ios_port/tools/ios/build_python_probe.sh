@@ -6,7 +6,7 @@ export GIT_TERMINAL_PROMPT=0
 
 usage() {
     cat <<'HELP'
-Usage: bash tools/ios/build_python_probe.sh --run-id NEW_IDENTIFIER [--module-set core|base7]
+Usage: bash tools/ios/build_python_probe.sh --run-id NEW_IDENTIFIER [--module-set core|base7|game_boot]
        bash tools/ios/build_python_probe.sh --help
 
 Requires macOS, full Xcode, Apple Clang, both iOS SDKs, Git and Make.
@@ -17,6 +17,8 @@ Applies hash-checked host and iOS configure patches. No install, signing or publ
 core (default): unchanged minimal target module set.
 base7: add math, _struct, binascii, _collections, itertools, _functools and zlib
 as target-only static modules after an explicit SDK zlib probe. No fallback.
+game_boot: base7 plus time, _random, four builtin hashes and complete _io
+(34 library names). No Python wrapper, boot or runtime validation.
 HELP
 }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -38,7 +40,7 @@ while [ "$#" -gt 0 ]; do
         *) die "Unknown argument: $1" ;;
     esac
 done
-case "$module_set" in core|base7) ;; *) die 'Module set must be core or base7.' ;; esac
+case "$module_set" in core|base7|game_boot) ;; *) die 'Module set must be core, base7 or game_boot.' ;; esac
 case "$run_id" in ''|*[!A-Za-z0-9._-]*|.|..) die 'Supply a safe, new run identifier.' ;; esac
 [ "${#run_id}" -le 80 ] || die 'Run identifier is too long.'
 [ "$(uname -s)" = Darwin ] || die 'This diagnostic requires macOS; no build was attempted.'
@@ -106,6 +108,17 @@ simulator_clang=
 simulator_ready=no
 host_python=
 curated_logs=()
+# Shared machinery; default names preserve the original base7 evidence layout.
+module_dir=base7
+module_prefix=BASE7
+module_checker=check-base7.py
+if [ "$module_set" = game_boot ]; then
+    module_dir=game_boot
+    module_prefix=GAME_BOOT
+    module_checker=check-game_boot.py
+fi
+module_definitions=("$module_dir/Setup.local" "$module_dir/zlib-probe.c" "$module_dir/$module_checker")
+if [ "$module_set" = game_boot ]; then module_definitions+=("$module_dir/sdk-api-probe.c"); fi
 base7_source_status=not-requested
 base7_setup_sha256=
 base7_device_status=not-requested
@@ -113,7 +126,13 @@ base7_simulator_status=not-requested
 base7_sources=(Modules/mathmodule.c Modules/_math.c Modules/_math.h Modules/_struct.c
                Modules/binascii.c Modules/_collectionsmodule.c Modules/itertoolsmodule.c
                Modules/_functoolsmodule.c Modules/zlibmodule.c)
-if [ "$module_set" = base7 ]; then
+if [ "$module_set" = game_boot ]; then
+    base7_sources+=(Modules/timemodule.c Modules/_randommodule.c Modules/md5module.c
+        Modules/md5.c Modules/md5.h Modules/shamodule.c Modules/sha256module.c Modules/sha512module.c
+        Modules/_io/_iomodule.c Modules/_io/bufferedio.c Modules/_io/bytesio.c Modules/_io/fileio.c
+        Modules/_io/iobase.c Modules/_io/stringio.c Modules/_io/textio.c Modules/_io/_iomodule.h)
+fi
+if [ "$module_set" != core ]; then
     base7_source_status=not-run
     base7_device_status=not-run
     base7_simulator_status=not-run
@@ -151,11 +170,11 @@ check_base7_setup() {
     local phase=$1
     run_capture "$platform-base7-setup-$phase" "$out/$platform" shasum -a 256 Modules/Setup.local
     [ "$last_rc" -eq 0 ] || return 1
-    cp "$evidence/logs/$platform-base7-setup-$phase.log" "$evidence/base7/$platform-Setup.$phase.sha256"
-    run_capture "$platform-base7-setup-content-$phase" "$root" cmp "$evidence/base7/Setup.local" "$out/$platform/Modules/Setup.local"
+    cp "$evidence/logs/$platform-base7-setup-$phase.log" "$evidence/${module_dir}/$platform-Setup.$phase.sha256"
+    run_capture "$platform-base7-setup-content-$phase" "$root" cmp "$evidence/${module_dir}/Setup.local" "$out/$platform/Modules/Setup.local"
     [ "$last_rc" -eq 0 ] || return 1
     if [ "$phase" != before ]; then
-        cmp -s "$evidence/base7/$platform-Setup.before.sha256" "$evidence/base7/$platform-Setup.$phase.sha256" || return 1
+        cmp -s "$evidence/${module_dir}/$platform-Setup.before.sha256" "$evidence/${module_dir}/$platform-Setup.$phase.sha256" || return 1
     fi
 }
 
@@ -163,17 +182,17 @@ prepare_base7_target() {
     set_base7_status preparing
     mkdir -p "$out/$platform/Modules"
     [ ! -e "$out/$platform/Modules/Setup.local" ] || return 1
-    cp "$evidence/base7/Setup.local" "$out/$platform/Modules/Setup.local"
+    cp "$evidence/${module_dir}/Setup.local" "$out/$platform/Modules/Setup.local"
     if ! check_base7_setup before; then set_base7_status setup-hash-failed; return 1; fi
     set_base7_status zlib-header-failed
     run_capture "$platform-base7-zlib-dependencies" "$out/$platform" "$clang_path" \
-        -target "$triple" -isysroot "$sdk_path" -M "$evidence/base7/zlib-probe.c"
+        -target "$triple" -isysroot "$sdk_path" -M "$evidence/${module_dir}/zlib-probe.c"
     [ "$last_rc" -eq 0 ] || return 1
     run_capture "$platform-base7-zlib-macros" "$out/$platform" "$clang_path" \
-        -target "$triple" -isysroot "$sdk_path" -dM -E "$evidence/base7/zlib-probe.c"
+        -target "$triple" -isysroot "$sdk_path" -dM -E "$evidence/${module_dir}/zlib-probe.c"
     [ "$last_rc" -eq 0 ] || return 1
     run_capture "$platform-base7-zlib-header-check" "$out/host" env -u PYTHONHOME PYTHONPATH="$src/Lib" \
-        "$host_python" -B -S "$evidence/base7/check-base7.py" zlib \
+        "$host_python" -B -S "$evidence/${module_dir}/${module_checker}" zlib \
         "$evidence/logs/$platform-base7-zlib-dependencies.log" "$evidence/logs/$platform-base7-zlib-macros.log" "$sdk_path"
     [ "$last_rc" -eq 0 ] || return 1
     run_capture "$platform-base7-zlib-header-hash" "$root" shasum -a 256 "$sdk_path/usr/include/zlib.h"
@@ -182,7 +201,7 @@ prepare_base7_target() {
     run_capture "$platform-base7-zlib-link" "$out/$platform" "$clang_path" \
         -target "$triple" -isysroot "$sdk_path" -std=c99 \
         -Werror=implicit-function-declaration -Werror=incompatible-function-pointer-types \
-        "$evidence/base7/zlib-probe.c" -lz -o "$out/$platform/base7-zlib-link-probe"
+        "$evidence/${module_dir}/zlib-probe.c" -lz -o "$out/$platform/base7-zlib-link-probe"
     [ "$last_rc" -eq 0 ] || return 1
     run_capture "$platform-base7-zlib-load-commands" "$root" xcrun otool -L "$out/$platform/base7-zlib-link-probe"
     [ "$last_rc" -eq 0 ] || return 1
@@ -191,21 +210,56 @@ prepare_base7_target() {
     return 0
 }
 
+
+check_game_boot_sdk() {
+    set_base7_status game-boot-sdk-header-failed
+    run_capture "$platform-game-boot-sdk-dependencies" "$out/$platform" "$clang_path" \
+        -target "$triple" -isysroot "$sdk_path" -I. -M "$evidence/$module_dir/sdk-api-probe.c"
+    [ "$last_rc" -eq 0 ] || return 1
+    run_capture "$platform-game-boot-sdk-headers" "$out/host" env -u PYTHONHOME PYTHONPATH="$src/Lib" \
+        "$host_python" -B -S "$evidence/$module_dir/$module_checker" sdk \
+        "$evidence/logs/$platform-game-boot-sdk-dependencies.log" "$sdk_path" "$out/$platform" \
+        "$evidence/$module_dir/sdk-api-probe.c"
+    [ "$last_rc" -eq 0 ] || return 1
+    set_base7_status game-boot-sdk-link-failed
+    run_capture "$platform-game-boot-sdk-link" "$out/$platform" "$clang_path" \
+        -target "$triple" -isysroot "$sdk_path" -I. -std=c99 \
+        -Werror=implicit-function-declaration -Werror=incompatible-function-pointer-types \
+        "$evidence/$module_dir/sdk-api-probe.c" -Wl,-undefined,error -Wl,-no_adhoc_codesign \
+        -o "$out/$platform/game-boot-sdk-link-probe"
+    [ "$last_rc" -eq 0 ] || return 1
+    run_capture "$platform-game-boot-sdk-load-commands" "$root" xcrun otool -L "$out/$platform/game-boot-sdk-link-probe"
+    [ "$last_rc" -eq 0 ] || return 1
+    set_base7_status game-boot-sdk-verified-not-executed
+    return 0
+}
+
 verify_base7_archive() {
     check_base7_setup after || { set_base7_status setup-drift; return 1; }
     run_capture "$platform-base7-config-after" "$out/$platform" shasum -a 256 Modules/config.c
     [ "$last_rc" -eq 0 ] || { set_base7_status config-hash-failed; return 1; }
-    cp "$evidence/logs/$platform-base7-config-after.log" "$evidence/base7/$platform-config.after.sha256"
-    cmp -s "$evidence/base7/$platform-config.before.sha256" "$evidence/base7/$platform-config.after.sha256" || { set_base7_status config-drift; return 1; }
-    cp "$out/$platform/Modules/config.c" "$evidence/base7/$platform-config.c"
+    cp "$evidence/logs/$platform-base7-config-after.log" "$evidence/${module_dir}/$platform-config.after.sha256"
+    cmp -s "$evidence/${module_dir}/$platform-config.before.sha256" "$evidence/${module_dir}/$platform-config.after.sha256" || { set_base7_status config-drift; return 1; }
+    cp "$out/$platform/Modules/config.c" "$evidence/${module_dir}/$platform-config.c"
     run_capture "$platform-base7-symbols" "$root" xcrun nm -gU "$archive"
     [ "$last_rc" -eq 0 ] || { set_base7_status symbols-unavailable; return 1; }
-    run_capture "$platform-base7-module-table" "$out/host" env -u PYTHONHOME PYTHONPATH="$src/Lib" \
-        "$host_python" -B -S "$evidence/base7/check-base7.py" registry \
-        "$evidence/base7/$platform-config.c" "$evidence/logs/$platform-base7-symbols.log" \
-        "$evidence/base7/$platform-MODULES.json"
+    if [ "$module_set" = game_boot ]; then
+        run_capture "$platform-base7-module-table" "$out/host" env -u PYTHONHOME PYTHONPATH="$src/Lib" \
+            "$host_python" -B -S "$evidence/${module_dir}/${module_checker}" registry \
+            "$evidence/${module_dir}/$platform-config.c" "$evidence/logs/$platform-base7-symbols.log" \
+            "$evidence/${module_dir}/$platform-MODULES.json" "$evidence/logs/$platform-archive-members.log"
+    else
+        run_capture "$platform-base7-module-table" "$out/host" env -u PYTHONHOME PYTHONPATH="$src/Lib" \
+            "$host_python" -B -S "$evidence/${module_dir}/${module_checker}" registry \
+            "$evidence/${module_dir}/$platform-config.c" "$evidence/logs/$platform-base7-symbols.log" \
+            "$evidence/${module_dir}/$platform-MODULES.json"
+    fi
     [ "$last_rc" -eq 0 ] || { set_base7_status module-table-or-symbol-failed; return 1; }
-    set_base7_status base7-static-verified-not-executed
+    if [ "$module_set" = game_boot ]; then
+        set_base7_status game_boot-static-verified-not-executed
+    else
+        set_base7_status base7-static-verified-not-executed
+    fi
     return 0
 }
 
@@ -261,29 +315,29 @@ finalize() {
         if [ "$host_patch_status" != applied-verified ]; then overall=upstream-drift; final_rc=1; fi
     fi
 
-    if [ "$module_set" = base7 ] && [ -f "$evidence/BASE7_SOURCES.before.sha256" ]; then
+    if [ "$module_set" != core ] && [ -f "$evidence/${module_prefix}_SOURCES.before.sha256" ]; then
         run_capture base7-source-after "$out/upstream" shasum -a 256 "${base7_sources[@]}"
         if [ "$last_rc" -eq 0 ]; then
-            cp "$evidence/logs/base7-source-after.log" "$evidence/BASE7_SOURCES.after.sha256"
-            if ! cmp -s "$evidence/BASE7_SOURCES.before.sha256" "$evidence/BASE7_SOURCES.after.sha256"; then
+            cp "$evidence/logs/base7-source-after.log" "$evidence/${module_prefix}_SOURCES.after.sha256"
+            if ! cmp -s "$evidence/${module_prefix}_SOURCES.before.sha256" "$evidence/${module_prefix}_SOURCES.after.sha256"; then
                 base7_source_status=drift; overall=base7-source-drift; final_rc=1
             fi
         else
             base7_source_status=hash-failed; overall=base7-source-drift; final_rc=1
         fi
-        (cd "$evidence" && shasum -a 256 base7/Setup.local base7/zlib-probe.c base7/check-base7.py) > "$evidence/BASE7_DEFINITIONS.after.sha256"
-        if ! cmp -s "$evidence/BASE7_DEFINITIONS.before.sha256" "$evidence/BASE7_DEFINITIONS.after.sha256"; then
+        (cd "$evidence" && shasum -a 256 "${module_definitions[@]}") > "$evidence/${module_prefix}_DEFINITIONS.after.sha256"
+        if ! cmp -s "$evidence/${module_prefix}_DEFINITIONS.before.sha256" "$evidence/${module_prefix}_DEFINITIONS.after.sha256"; then
             base7_source_status=definition-drift; overall=base7-definition-drift; final_rc=1
         fi
         for platform in iphoneos iphonesimulator; do
             if [ -f "$out/$platform/Modules/Setup.local" ]; then
-                cp "$out/$platform/Modules/Setup.local" "$evidence/base7/$platform-Setup.local"
+                cp "$out/$platform/Modules/Setup.local" "$evidence/${module_dir}/$platform-Setup.local"
                 if ! check_base7_setup final; then
                     set_base7_status setup-drift; overall=base7-setup-drift; final_rc=1
                 fi
             fi
             if [ -f "$out/$platform/Modules/config.c" ]; then
-                cp "$out/$platform/Modules/config.c" "$evidence/base7/$platform-config.c"
+                cp "$out/$platform/Modules/config.c" "$evidence/${module_dir}/$platform-config.c"
             fi
         done
     fi
@@ -304,6 +358,14 @@ finalize() {
     printf 'iphoneos=%s\niphonesimulator=%s\nios_cross_patch=%s\n' "$device_status" "$simulator_status" "$target_patch_status" >> "$evidence/STATUS.txt"
     printf 'module_set=%s\nbase7_sources=%s\nbase7_iphoneos=%s\nbase7_iphonesimulator=%s\n' \
         "$module_set" "$base7_source_status" "$base7_device_status" "$base7_simulator_status" >> "$evidence/STATUS.txt"
+    local game_boot_source=not-requested game_boot_device=not-requested game_boot_simulator=not-requested game_boot_scope=not-requested game_boot_setup_sha256=
+    if [ "$module_set" = game_boot ]; then
+        game_boot_source=$base7_source_status; game_boot_device=$base7_device_status; game_boot_simulator=$base7_simulator_status
+        game_boot_scope='34 library modules; no wrappers, boot or runtime verification'
+        game_boot_setup_sha256=$base7_setup_sha256
+        printf 'game_boot_sources=%s\ngame_boot_iphoneos=%s\ngame_boot_iphonesimulator=%s\n' \
+            "$game_boot_source" "$game_boot_device" "$game_boot_simulator" >> "$evidence/STATUS.txt"
+    fi
     cat > "$evidence/RECEIPT.json" <<JSON
 {
   "schema_version": 3,
@@ -311,6 +373,11 @@ finalize() {
   "finished_utc": "$(date -u '+%Y-%m-%dT%H:%M:%SZ')",
   "run_id": "$run_id",
   "module_set": "$module_set",
+  "game_boot_sources": "$game_boot_source",
+  "game_boot_iphoneos": "$game_boot_device",
+  "game_boot_iphonesimulator": "$game_boot_simulator",
+  "game_boot_scope": "$game_boot_scope",
+  "game_boot_setup_sha256": "$game_boot_setup_sha256",
   "base7_setup_sha256": "$base7_setup_sha256",
   "base7_sources": "$base7_source_status",
   "base7_iphoneos": "$base7_device_status",
@@ -362,15 +429,16 @@ JSON
         abi/device-predefined.txt abi/device.ll
         abi/simulator-predefined.txt abi/simulator.ll
     )
-    if [ "$module_set" = base7 ]; then
-        payload+=(BASE7_SOURCES.expected.sha256 BASE7_SOURCES.before.sha256 BASE7_SOURCES.after.sha256
-            BASE7_DEFINITIONS.before.sha256 BASE7_DEFINITIONS.after.sha256
-            base7/Setup.local base7/zlib-probe.c base7/check-base7.py)
+    if [ "$module_set" != core ]; then
+        payload+=(${module_prefix}_SOURCES.expected.sha256 ${module_prefix}_SOURCES.before.sha256 ${module_prefix}_SOURCES.after.sha256
+            ${module_prefix}_DEFINITIONS.before.sha256 ${module_prefix}_DEFINITIONS.after.sha256
+            ${module_dir}/Setup.local ${module_dir}/zlib-probe.c ${module_dir}/${module_checker})
+        if [ "$module_set" = game_boot ]; then payload+=("$module_dir/sdk-api-probe.c"); fi
         for platform in iphoneos iphonesimulator; do
-            payload+=("base7/$platform-Setup.local" "base7/$platform-config.c" "base7/$platform-MODULES.json"
-                "base7/$platform-Setup.before.sha256" "base7/$platform-Setup.configured.sha256"
-                "base7/$platform-Setup.after.sha256" "base7/$platform-Setup.final.sha256"
-                "base7/$platform-config.before.sha256" "base7/$platform-config.after.sha256")
+            payload+=("${module_dir}/$platform-Setup.local" "${module_dir}/$platform-config.c" "${module_dir}/$platform-MODULES.json"
+                "${module_dir}/$platform-Setup.before.sha256" "${module_dir}/$platform-Setup.configured.sha256"
+                "${module_dir}/$platform-Setup.after.sha256" "${module_dir}/$platform-Setup.final.sha256"
+                "${module_dir}/$platform-config.before.sha256" "${module_dir}/$platform-config.after.sha256")
         done
     fi
     payload+=("${curated_logs[@]}")
@@ -653,10 +721,10 @@ int main(void)
     return 0;
 }
 C
-    if [ "$module_set" = base7 ]; then
-        mkdir "$evidence/base7"
+    if [ "$module_set" != core ]; then
+        mkdir "$evidence/$module_dir"
         base7_source_status=checking
-        cat > "$evidence/BASE7_SOURCES.expected.sha256" <<'HASHES'
+        cat > "$evidence/${module_prefix}_SOURCES.expected.sha256" <<'HASHES'
 463a61e3fce13ed866d90b4ce4717bd89efa5006f2f4d593f30a3aea82f5736d  Modules/mathmodule.c
 c346fb7eb01890041b3888e5b53f7bedf534c8c44fe107486cdcbf7f0c582cf0  Modules/_math.c
 9d1a830f976c7d0dd064909ebaefd68ae3057a18cf42cf126cc340d19e8244ab  Modules/_math.h
@@ -667,13 +735,33 @@ a4c350104c8680adc5c8ce53a7dfe03a02adf145a6ccb0ed450976533231abfc  Modules/iterto
 dcca38fb95c25941f3b0c85d3b66aba80ad6dc5c7d4b4cf62d9335bda790b2f3  Modules/_functoolsmodule.c
 71d4ea1d5a71e2480efe5c932a8f55b6edd06fb60c72ed8fad87f815140ce8b0  Modules/zlibmodule.c
 HASHES
-        run_capture base7-source-pin "$src" shasum -a 256 -c "$evidence/BASE7_SOURCES.expected.sha256"
+        if [ "$module_set" = game_boot ]; then
+            cat >> "$evidence/${module_prefix}_SOURCES.expected.sha256" <<'GAME_HASHES'
+3e8340b36f73b9cda5177fadcdcf0f19fc4501a095d159ccfbe0674ffe202c66  Modules/timemodule.c
+8da7a6885357d350abaf799d47fe83b18f7cb088707fadd0d5828b34d996e471  Modules/_randommodule.c
+e1bc9c2166557df0a806964578e600505355063f7cfff0dfe01c6ef3bdfc13a7  Modules/md5module.c
+1c0c70d60e25ddfea87eb39bde153c21dba364e6c0946031d9d3bea670c45c8f  Modules/md5.c
+4b49f97a888e8abd6b501551646a1b02462a1243c30a0150f90ec1afaa4cff3e  Modules/md5.h
+6dc232fef06af6efb9404d9c67daa0b0ab717381dcd47cb56a0385b00c5a82c9  Modules/shamodule.c
+5f97a8a8f164b7a960e78bdf076763537c660077fd7859a425d6404dcba9c5df  Modules/sha256module.c
+c20058e8bcdeef51f2c3723c7bc207b551417d44ac9c0da9b292494dbb7bfe33  Modules/sha512module.c
+e872e9a31451812ef95e971333aa81cc7627c6e30fd76163539c101df1f61b50  Modules/_io/_iomodule.c
+6499cbfb9fcfdbf053e2bf54bb5d3ec21e394f35f9afb15d8ae545355bcb796b  Modules/_io/bufferedio.c
+7e0e98321aeb3c7b1c64fe8ba639056ff1891c1398738a80365cdf7706c95a1b  Modules/_io/bytesio.c
+1177494e6378e9753f097c4ddda9f68108e17c6b9159f7596d5dcc552de92658  Modules/_io/fileio.c
+a7a5f8422ddb2582d6113fb198fb088d18c8e74bb8d45cf14350260f22b85e3c  Modules/_io/iobase.c
+6ea5042dfc362a040d6d15a2d8e37c3ef53fbe614006380d3ba6715bdf089502  Modules/_io/stringio.c
+1fc0cc4ef29d9e53b3771c2967000871ae634ca06fed79d686fbf191683b3d20  Modules/_io/textio.c
+f113eda6d17174e5273c7f2a687ae7e47d7cb3cb7d69b5ced71eedd7906969cf  Modules/_io/_iomodule.h
+GAME_HASHES
+        fi
+        run_capture base7-source-pin "$src" shasum -a 256 -c "$evidence/${module_prefix}_SOURCES.expected.sha256"
         [ "$last_rc" -eq 0 ] || die 'Pinned base7 source hash mismatch.'
         run_capture base7-source-before "$src" shasum -a 256 "${base7_sources[@]}"
         [ "$last_rc" -eq 0 ] || die 'Cannot hash base7 inputs.'
-        cp "$evidence/logs/base7-source-before.log" "$evidence/BASE7_SOURCES.before.sha256"
+        cp "$evidence/logs/base7-source-before.log" "$evidence/${module_prefix}_SOURCES.before.sha256"
         base7_source_status=verified
-        cat > "$evidence/base7/Setup.local" <<'SETUP'
+        cat > "$evidence/${module_dir}/Setup.local" <<'SETUP'
 # Target-only base7; no host Setup modification and no dynamic modules.
 *static*
 math mathmodule.c _math.c
@@ -684,8 +772,20 @@ itertools itertoolsmodule.c
 _functools _functoolsmodule.c
 zlib zlibmodule.c -lz
 SETUP
-        base7_setup_sha256=$(shasum -a 256 "$evidence/base7/Setup.local" | awk '{print $1}')
-        cat > "$evidence/base7/zlib-probe.c" <<'ZLIB'
+        if [ "$module_set" = game_boot ]; then
+            cat >> "$evidence/$module_dir/Setup.local" <<'GAME_SETUP'
+# Complete game_boot extension; no shared modules or external crypto library.
+time timemodule.c
+_random _randommodule.c
+_md5 md5module.c md5.c
+_sha shamodule.c
+_sha256 sha256module.c
+_sha512 sha512module.c
+_io _io/_iomodule.c _io/bufferedio.c _io/bytesio.c _io/fileio.c _io/iobase.c _io/stringio.c _io/textio.c
+GAME_SETUP
+        fi
+        base7_setup_sha256=$(shasum -a 256 "$evidence/${module_dir}/Setup.local" | awk '{print $1}')
+        cat > "$evidence/${module_dir}/zlib-probe.c" <<'ZLIB'
 /* Compiled and linked only; never executed on the host or target. */
 #include <TargetConditionals.h>
 #include <zlib.h>
@@ -709,7 +809,7 @@ int main(void)
         crc32(0, input, sizeof(input)) == adler32(0, input, sizeof(input));
 }
 ZLIB
-        cat > "$evidence/base7/check-base7.py" <<'CHECK'
+        cat > "$evidence/${module_dir}/${module_checker}" <<'CHECK'
 from __future__ import print_function
 # The unchanged minimal host has no _struct; json.decoder imports struct.
 import os, re, sys
@@ -749,7 +849,120 @@ elif mode == 'registry':
 else:
     raise SystemExit('Unknown base7 check mode')
 CHECK
-        (cd "$evidence" && shasum -a 256 base7/Setup.local base7/zlib-probe.c base7/check-base7.py) > "$evidence/BASE7_DEFINITIONS.before.sha256"
+        if [ "$module_set" = game_boot ]; then
+            cat > "$evidence/$module_dir/sdk-api-probe.c" <<'GAME_SDK'
+/* SDK declaration/link check only; never executed. */
+#include "pyconfig.h"
+#include <TargetConditionals.h>
+#include <time.h>
+#include <sys/time.h>
+#include <sys/select.h>
+#include <sys/types.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <fcntl.h>
+#if !TARGET_OS_IOS || TARGET_OS_MACCATALYST
+#error Expected iOS device or simulator
+#endif
+time_t (*volatile api_time)(time_t *) = time;
+struct tm *(*volatile api_localtime)(const time_t *) = localtime;
+struct tm *(*volatile api_gmtime)(const time_t *) = gmtime;
+time_t (*volatile api_mktime)(struct tm *) = mktime;
+size_t (*volatile api_strftime)(char *, size_t, const char *, const struct tm *) = strftime;
+int (*volatile api_gettimeofday)(struct timeval *, void *) = gettimeofday;
+int (*volatile api_open)(const char *, int, ...) = open;
+int (*volatile api_close)(int) = close;
+ssize_t (*volatile api_read)(int, void *, size_t) = read;
+ssize_t (*volatile api_write)(int, const void *, size_t) = write;
+int (*volatile api_fstat)(int, struct stat *) = fstat;
+off_t (*volatile api_lseek)(int, off_t, int) = lseek;
+int (*volatile api_isatty)(int) = isatty;
+#ifdef HAVE_CLOCK
+clock_t (*volatile api_clock)(void) = clock;
+#endif
+#ifdef HAVE_SELECT
+int (*volatile api_select)(int, fd_set *, fd_set *, fd_set *, struct timeval *) = select;
+#endif
+#ifdef HAVE_FTRUNCATE
+int (*volatile api_ftruncate)(int, off_t) = ftruncate;
+#endif
+#ifdef HAVE_TZSET
+void (*volatile api_tzset)(void) = tzset;
+#endif
+int main(void)
+{
+    return api_time == 0 || api_localtime == 0 || api_gmtime == 0 ||
+        api_mktime == 0 || api_strftime == 0 || api_gettimeofday == 0 ||
+        api_open == 0 || api_close == 0 || api_read == 0 || api_write == 0 ||
+        api_fstat == 0 || api_lseek == 0 || api_isatty == 0;
+}
+GAME_SDK
+            cat > "$evidence/$module_dir/$module_checker" <<'GAME_CHECK'
+from __future__ import print_function
+# The unchanged minimal host has no _struct; json.decoder imports struct.
+import os, re, sys
+mode = sys.argv[1]
+if mode == 'sdk':
+    # Make dependency escaping, using only the already-working minimal host
+    # modules. shlex would pull in the unavailable collections wrapper.
+    text = open(sys.argv[2]).read().replace('\\\n', ' ')
+    deps = [re.sub(r'\\(.)', r'\1', token) for token in re.findall(r'(?:\\.|[^\s])+', text)]
+    sdk = os.path.realpath(sys.argv[3])
+    root = os.path.realpath(sys.argv[4])
+    source = os.path.realpath(sys.argv[5])
+    paths = [os.path.realpath(p if os.path.isabs(p) else os.path.join(root, p)) for p in deps[1:]]
+    required = ('time.h', 'unistd.h', 'fcntl.h', 'sys/stat.h', 'sys/time.h', 'sys/select.h')
+    for header in required:
+        assert os.path.join(sdk, 'usr', 'include', header) in paths, 'wrong SDK header: ' + header
+    assert os.path.join(root, 'pyconfig.h') in paths, 'missing target pyconfig.h'
+    assert source in paths, 'missing own API probe'
+    print('Selected SDK time/file declarations verified; target executable not run')
+elif mode == 'zlib':
+    dependencies = open(sys.argv[2]).read().replace('\\\n', '')
+    macros = open(sys.argv[3]).read()
+    header = os.path.join(sys.argv[4], 'usr', 'include', 'zlib.h')
+    assert header in dependencies and os.path.isfile(header), 'zlib.h is not from the selected SDK'
+    for macro in ('ZLIB_VERSION', 'ZLIB_VERNUM', '__APPLE__'):
+        assert re.search(r'^#define\s+' + macro + r'\s+', macros, re.M), macro
+    assert re.search(r'^#define\s+(__arm64__|__aarch64__)\s+', macros, re.M), 'not ARM64'
+    print('SDK zlib header/macros verified: ' + header)
+elif mode == 'registry':
+    text = open(sys.argv[2]).read()
+    symbols = open(sys.argv[3]).read()
+    rows = re.findall(r'\{\s*"([^"]+)"\s*,\s*([A-Za-z_][A-Za-z0-9_]*|0)\s*\}', text)
+    baseline = set('thread signal posix errno pwd _sre _codecs _weakref zipimport _symtable xxsubtype marshal imp _ast __main__ __builtin__ sys exceptions gc _warnings'.split())
+    additions = {'math':'initmath', '_struct':'init_struct', 'binascii':'initbinascii',
+                 '_collections':'init_collections', 'itertools':'inititertools',
+                 '_functools':'init_functools', 'zlib':'initzlib'}
+    additions.update({'time':'inittime', '_random':'init_random', '_md5':'init_md5',
+                      '_sha':'init_sha', '_sha256':'init_sha256', '_sha512':'init_sha512',
+                      '_io':'init_io'})
+    names = [name for name, function in rows]
+    assert len(names) == 34 and set(names) == baseline.union(additions), 'expected exactly core20 + base7 + game_boot'
+    mapping = dict(rows)
+    for name, function in additions.items():
+        assert mapping[name] == function, 'wrong init function: ' + name
+        assert re.search(r'^\s*[0-9a-fA-F]+\s+T\s+_' + function + r'\s*$', symbols, re.M), 'missing defined init: ' + function
+    members = open(sys.argv[5]).read().splitlines()
+    required_objects = ('timemodule.o', '_randommodule.o', 'md5module.o', 'md5.o',
+                        'shamodule.o', 'sha256module.o', 'sha512module.o', '_iomodule.o',
+                        'bufferedio.o', 'bytesio.o', 'fileio.o', 'iobase.o', 'stringio.o', 'textio.o')
+    for member in required_objects:
+        assert members.count(member) == 1, 'missing/duplicate object: ' + member
+    with open(sys.argv[4], 'w') as output:
+        # Every emitted name is already constrained to the fixed allowlist.
+        modules = ', '.join('"' + name + '"' for name in sorted(names))
+        inits = ', '.join('"_' + name + '"' for name in sorted(additions.values()))
+        output.write('{\n  "module_set": "game_boot", "module_count": 34,\n')
+        output.write('  "modules": [' + modules + '],\n')
+        output.write('  "required_defined_init_symbols": [' + inits + '],\n')
+        output.write('  "runtime_verified": false\n}\n')
+    print('Exactly 34 names, 14 addon init definitions and all 14 game_boot objects: PASS')
+else:
+    raise SystemExit('Unknown game_boot check mode')
+GAME_CHECK
+        fi
+        (cd "$evidence" && shasum -a 256 "${module_definitions[@]}") > "$evidence/${module_prefix}_DEFINITIONS.before.sha256"
     fi
     for platform in iphoneos iphonesimulator; do
         if [ "$platform" = iphoneos ]; then
@@ -761,7 +974,7 @@ CHECK
         fi
         this_status=toolchain-unavailable
         if [ "$ready" = yes ]; then
-            if [ "$module_set" = base7 ] && ! prepare_base7_target; then
+            if [ "$module_set" != core ] && ! prepare_base7_target; then
                 this_status=base7-prerequisite-failed
                 if [ "$platform" = iphoneos ]; then device_status=$this_status; else simulator_status=$this_status; fi
                 continue
@@ -784,13 +997,13 @@ CHECK
                 ac_cv_file__dev_ptmx=no ac_cv_file__dev_ptc=no
             this_status=configure-failed
             if [ "$last_rc" -eq 0 ]; then
-                if [ "$module_set" = base7 ] && ! check_base7_setup configured; then
+                if [ "$module_set" != core ] && ! check_base7_setup configured; then
                     set_base7_status configure-overwrote-setup
                     this_status=base7-setup-drift
                     if [ "$platform" = iphoneos ]; then device_status=$this_status; else simulator_status=$this_status; fi
                     continue
                 fi
-                if [ "$module_set" = base7 ]; then
+                if [ "$module_set" != core ]; then
                     run_capture "$platform-base7-config-before" "$out/$platform" shasum -a 256 Modules/config.c
                     if [ "$last_rc" -ne 0 ]; then
                         set_base7_status config-hash-failed
@@ -798,7 +1011,7 @@ CHECK
                         if [ "$platform" = iphoneos ]; then device_status=$this_status; else simulator_status=$this_status; fi
                         continue
                     fi
-                    cp "$evidence/logs/$platform-base7-config-before.log" "$evidence/base7/$platform-config.before.sha256"
+                    cp "$evidence/logs/$platform-base7-config-before.log" "$evidence/${module_dir}/$platform-config.before.sha256"
                 fi
                 run_capture "$platform-build-interpreter" "$out/$platform" env EXPECT_PYTHON_PLATFORM="darwin-arm64-$platform" \
                     make -s --no-print-directory -f Makefile -f "$evidence/build-interpreter.mk" ios-probe-build-interpreter
@@ -812,6 +1025,11 @@ CHECK
                         "$evidence/abi/ios-entropy-api.c" -o "$out/$platform/entropy-api-probe"
                     this_status=entropy-api-link-failed
                     if [ "$last_rc" -eq 0 ]; then
+                        if [ "$module_set" = game_boot ] && ! check_game_boot_sdk; then
+                            this_status=game-boot-sdk-api-failed
+                            if [ "$platform" = iphoneos ]; then device_status=$this_status; else simulator_status=$this_status; fi
+                            continue
+                        fi
                         # Build only the core archive: no target interpreter or
                         # shared extensions are run and no source is regenerated.
                         # Keep independent compiler errors from this one R2 attempt.
