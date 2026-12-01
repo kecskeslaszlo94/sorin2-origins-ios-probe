@@ -9,7 +9,7 @@ root=$(cd "$script_dir/../.." && pwd -P)
 usage() {
     echo 'Usage: run_simulator_app_probe.sh graphics|python --archive FILE --sha256 HEX --output NEW_DIRECTORY'
     echo '       run_simulator_app_probe.sh --cleanup-only OUTPUT_DIRECTORY [OWNER_TOKEN]'
-    echo 'Exit 0 means launch/screenshot captured and own simulator deleted, NOT functional PASS.'
+    echo 'Exit 0 means screenshot captured and own simulator deleted; launch may be unconfirmed. NOT functional PASS.'
 }
 if [ "${1:-}" = --help ]; then usage; exit 0; fi
 mode=run; kind=; archive=; digest=; output=; token=
@@ -283,16 +283,27 @@ try:
     run('boot',['xcrun','simctl','boot',udid],20)
     run('bootstatus',['xcrun','simctl','bootstatus',udid,'-b'],150)
     run('install',['xcrun','simctl','install',udid,str(app)],45)
-    _,launch=run('launch',['xcrun','simctl','launch',udid,bundle],20)
+    launch_code,launch=run('launch',['xcrun','simctl','launch',udid,bundle],20,False)
     match=re.search(re.escape(bundle)+r':\s*([1-9][0-9]*)',launch)
-    if not match: raise RuntimeError('Launch returned no PID')
-    receipt.update(own_udid=udid,runtime=runtime['identifier'],device_type=device['identifier'],launch_pid=int(match[1]))
-    if deadline-time.monotonic()<20: raise RuntimeError('Insufficient time left for screenshot')
-    time.sleep(10)
-    run('screenshot',['xcrun','simctl','io',udid,'screenshot',str(out/'screenshot.png')],15)
+    uncertain = launch_code != 0 or not match
+    receipt.update(own_udid=udid,runtime=runtime['identifier'],device_type=device['identifier'],
+                   launch_exit_code=launch_code,launch_pid=int(match[1]) if match else None,
+                   launch_outcome='timed_out' if launch_code==124 else ('no_pid' if not match else 'pid_returned'))
+    if launch_code not in (0,124): raise RuntimeError('launch failed with exit '+str(launch_code))
+    # A timed-out simctl client does not establish whether the app started.
+    # Observe once without issuing another launch or spending the settling delay.
+    if not uncertain:
+        if deadline-time.monotonic()<=10: raise RuntimeError('Insufficient time left for screenshot')
+        time.sleep(10)
+    remaining = deadline-time.monotonic()
+    if remaining<=0.1: raise RuntimeError('Insufficient time left for screenshot')
+    screenshot_code,_=run('screenshot',['xcrun','simctl','io',udid,'screenshot',str(out/'screenshot.png')],min(15,remaining),False)
+    receipt.update(screenshot_attempted=True,screenshot_exit_code=screenshot_code)
+    if screenshot_code: raise RuntimeError('screenshot failed with exit '+str(screenshot_code))
     png=(out/'screenshot.png').read_bytes()
     if png[:8] != b'\x89PNG\r\n\x1a\n' or len(png)<24: raise RuntimeError('Invalid screenshot output')
-    receipt.update(status='launch_and_screenshot_captured',screenshot_sha256=hashlib.sha256(png).hexdigest(),
+    receipt.update(status='launch_unconfirmed_screenshot_captured' if uncertain else 'launch_and_screenshot_captured',
+                   screenshot_sha256=hashlib.sha256(png).hexdigest(),
                    screenshot_dimensions=struct.unpack_from('>2I',png,16))
 except Exception as error:
     receipt.update(status='failed',error=str(error))
