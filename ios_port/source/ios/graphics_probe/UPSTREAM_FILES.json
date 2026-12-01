@@ -1,0 +1,62 @@
+[
+  {
+    "path": "util/ios/IOSWindow.mm",
+    "url": "https://raw.githubusercontent.com/google/angle/686adbb2a39854ab687da009e534f6842a85f453/util/ios/IOSWindow.mm",
+    "sha256": "8a5dedfd3c89167a1b9b7a206133f076ae5f22b6db1bc96df50ae2a05dfc2735",
+    "bytes": 1026
+  },
+  {
+    "path": "extensions/EGL_ANGLE_platform_angle.txt",
+    "url": "https://raw.githubusercontent.com/google/angle/686adbb2a39854ab687da009e534f6842a85f453/extensions/EGL_ANGLE_platform_angle.txt",
+    "sha256": "016073a418a7a9a5f48a4fbc4509c76090e3f397eac06e34c2d59385780a91bd",
+    "bytes": 6224
+  },
+  {
+    "path": "include/EGL/egl.h",
+    "url": "https://raw.githubusercontent.com/google/angle/686adbb2a39854ab687da009e534f6842a85f453/include/EGL/egl.h",
+    "sha256": "b9669499729432653659b99ec9e92f3defed9207c480ec7926024f424e693f9a",
+    "bytes": 19286
+  },
+  {
+    "path": "include/EGL/eglplatform.h",
+    "url": "https://raw.githubusercontent.com/google/angle/686adbb2a39854ab687da009e534f6842a85f453/include/EGL/eglplatform.h",
+    "sha256": "b748729767798d85ecf8e1923552879328a76d572327b641ce737549b391cc9c",
+    "bytes": 5439
+  },
+  {
+    "path": "include/EGL/eglext.h",
+    "url": "https://raw.githubusercontent.com/google/angle/686adbb2a39854ab687da009e534f6842a85f453/include/EGL/eglext.h",
+    "sha256": "92fe2e491f9374afb88e9c8d96be7288f33f27db97d06610ba5671ea732f8aae",
+    "bytes": 72844
+  },
+  {
+    "path": "include/EGL/eglext_angle.h",
+    "url": "https://raw.githubusercontent.com/google/angle/686adbb2a39854ab687da009e534f6842a85f453/include/EGL/eglext_angle.h",
+    "sha256": "5419ad972070c9b74a477a4dfe589b3892ffec6ba99eb2d56b4cf8a4d267deef",
+    "bytes": 21461
+  },
+  {
+    "path": "include/GLES3/gl3.h",
+    "url": "https://raw.githubusercontent.com/google/angle/686adbb2a39854ab687da009e534f6842a85f453/include/GLES3/gl3.h",
+    "sha256": "b56feb7c5a1de8ed0be161fa5205900f24d15d16fe72005ef68d236c3c39982d",
+    "bytes": 81600
+  },
+  {
+    "path": "include/GLES3/gl3platform.h",
+    "url": "https://raw.githubusercontent.com/google/angle/686adbb2a39854ab687da009e534f6842a85f453/include/GLES3/gl3platform.h",
+    "sha256": "a9e060dae5a2b11c5a889b679692b7089a10a7e03ebfbb6cf28217f6e322fb08",
+    "bytes": 642
+  },
+  {
+    "path": "include/KHR/khrplatform.h",
+    "url": "https://raw.githubusercontent.com/google/angle/686adbb2a39854ab687da009e534f6842a85f453/include/KHR/khrplatform.h",
+    "sha256": "e206a6931f98ffe1c5c7ece69c4f94bbe1c9279243f40cbe7782848a0d3fa2de",
+    "bytes": 10279
+  },
+  {
+    "path": "LICENSE",
+    "url": "https://raw.githubusercontent.com/google/angle/686adbb2a39854ab687da009e534f6842a85f453/LICENSE",
+    "sha256": "bf4da21bd20bcfb5b60b7ecc67fa864a79be049e21d6178076887f178dd6c71a",
+    "bytes": 1643
+  }
+]

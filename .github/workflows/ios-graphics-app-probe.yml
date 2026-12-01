@@ -1,0 +1,244 @@
+name: Own ES3 Metal iOS app build probe
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: App and matching framework target
+        required: true
+        default: device
+        type: choice
+        options:
+          - device
+          - simulator
+      framework_run:
+        description: Numeric run ID in this repository containing the verified framework
+        required: true
+        type: number
+      framework_attempt:
+        description: Framework run attempt used in the artifact names
+        required: true
+        default: 1
+        type: number
+      archive_sha256:
+        description: Independently verified SHA256 of the framework tar.gz (64 hex digits)
+        required: true
+        type: string
+      evidence_artifact:
+        description: Exact framework evidence artifact name, including run and attempt
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  graphics-app:
+    if: ${{ github.event.repository.private == false }}
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      TARGET: ${{ inputs.target || 'device' }}
+      FRAMEWORK_RUN: ${{ inputs.framework_run }}
+      FRAMEWORK_ATTEMPT: ${{ inputs.framework_attempt }}
+      ARCHIVE_SHA256: ${{ inputs.archive_sha256 }}
+      EVIDENCE_ARTIFACT: ${{ inputs.evidence_artifact }}
+      REPOSITORY: ${{ github.repository }}
+      CI_EVIDENCE: work/20261201_graphics_app_probe/ci-evidence
+      CI_DOWNLOADS: work/20261201_graphics_app_probe/downloads
+    defaults:
+      run:
+        working-directory: ios_port
+        shell: bash
+    steps:
+      - name: Checkout own public app source
+        id: checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Validate explicit inputs before any artifact request
+        id: inputs
+        run: |
+          set -euo pipefail
+          mkdir -p "$CI_EVIDENCE"
+          die() { printf 'INPUT ERROR: %s\n' "$1" >&2; exit 1; }
+          case "$TARGET" in device|simulator) ;; *) die 'Invalid target.' ;; esac
+          [[ "$FRAMEWORK_RUN" =~ ^[1-9][0-9]*$ ]] || die 'Run ID must be a positive decimal integer.'
+          [[ "$FRAMEWORK_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || die 'Attempt must be a positive decimal integer.'
+          [[ "$ARCHIVE_SHA256" =~ ^[[:xdigit:]]{64}$ ]] || die 'Archive SHA256 must be exactly 64 hex digits.'
+          [[ "$REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die 'Invalid repository context.'
+          legacy="angle-build-evidence-${FRAMEWORK_RUN}-${FRAMEWORK_ATTEMPT}"
+          platform="angle-build-evidence-${TARGET}-${FRAMEWORK_RUN}-${FRAMEWORK_ATTEMPT}"
+          [[ "$EVIDENCE_ARTIFACT" == "$legacy" || "$EVIDENCE_ARTIFACT" == "$platform" ]] || die 'Evidence name must exactly match this target/run/attempt or its legacy name.'
+          framework="angle-${TARGET}-unsigned-${FRAMEWORK_RUN}-${FRAMEWORK_ATTEMPT}"
+          printf 'framework_artifact=%s\n' "$framework" >> "$GITHUB_OUTPUT"
+          printf 'build_date=%s\n' "$(date -u '+%Y%m%d')" >> "$GITHUB_OUTPUT"
+          printf 'repository=%s\ntarget=%s\nframework_run=%s\nframework_attempt=%s\nframework_artifact=%s\nevidence_artifact=%s\narchive_sha256=%s\n' \
+            "$REPOSITORY" "$TARGET" "$FRAMEWORK_RUN" "$FRAMEWORK_ATTEMPT" "$framework" "$EVIDENCE_ARTIFACT" "$ARCHIVE_SHA256" > "$CI_EVIDENCE/REQUEST.txt"
+
+      - name: Inspect native ARM64 Apple toolchain and own source
+        id: preflight
+        run: |
+          set -euo pipefail
+          {
+            test "$(uname -s)" = Darwin
+            test "$(uname -m)" = arm64
+            sw_vers
+            uname -m
+            xcode-select -p
+            xcodebuild -version
+            case "$TARGET" in device) sdk=iphoneos ;; simulator) sdk=iphonesimulator ;; esac
+            xcrun --sdk "$sdk" --show-sdk-version
+            xcrun --sdk "$sdk" --find clang++
+            command -v gh
+            gh --version
+            python3 --version
+            df -h /
+            git rev-parse HEAD
+            git status --porcelain=v1 --untracked-files=all
+            workflow_path="${GITHUB_WORKFLOW_REF#"$REPOSITORY/"}"
+            workflow_path="${workflow_path%%@*}"
+            case "$workflow_path" in .github/workflows/*) ;; *) exit 1 ;; esac
+            test -f "../$workflow_path"
+            cp "../$workflow_path" "$CI_EVIDENCE/WORKFLOW.yml"
+            shasum -a 256 "$CI_EVIDENCE/WORKFLOW.yml"
+            find source/ios/graphics_probe -type f -print | sort | while IFS= read -r file; do shasum -a 256 "$file"; done
+            shasum -a 256 tools/ios/build_graphics_app_probe.sh
+          } 2>&1 | tee "$CI_EVIDENCE/preflight.log"
+
+      - name: Download exact artifacts from this repository and source run
+        id: download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FRAMEWORK_ARTIFACT: ${{ steps.inputs.outputs.framework_artifact }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$CI_DOWNLOADS/framework" "$CI_DOWNLOADS/evidence"
+          {
+            gh run view "$FRAMEWORK_RUN" --repo "$REPOSITORY" --json databaseId,headSha,status,conclusion,url > "$CI_EVIDENCE/SOURCE_RUN.json"
+            gh api --paginate --slurp "repos/$REPOSITORY/actions/runs/$FRAMEWORK_RUN/artifacts?per_page=100" > "$CI_EVIDENCE/SOURCE_ARTIFACTS.json"
+            python3 - <<'PY'
+          import json, os, pathlib
+          root = pathlib.Path(os.environ['CI_EVIDENCE'])
+          run = json.loads((root / 'SOURCE_RUN.json').read_text())
+          if str(run['databaseId']) != os.environ['FRAMEWORK_RUN'] or run['status'] != 'completed':
+              raise SystemExit('Source run does not match or is not complete')
+          artifacts = [artifact for page in json.loads((root / 'SOURCE_ARTIFACTS.json').read_text()) for artifact in page['artifacts']]
+          for name in (os.environ['FRAMEWORK_ARTIFACT'], os.environ['EVIDENCE_ARTIFACT']):
+              matches = [artifact for artifact in artifacts if artifact['name'] == name]
+              if len(matches) != 1 or matches[0]['expired']:
+                  raise SystemExit('Exact source artifact is missing, ambiguous or expired: ' + name)
+              source = matches[0].get('workflow_run', {})
+              if source and str(source.get('id')) != os.environ['FRAMEWORK_RUN']:
+                  raise SystemExit('Artifact belongs to another run')
+          print('Same-repository run and exact available artifact names: PASS')
+          PY
+            gh run download "$FRAMEWORK_RUN" --repo "$REPOSITORY" --name "$FRAMEWORK_ARTIFACT" --dir "$CI_DOWNLOADS/framework"
+            gh run download "$FRAMEWORK_RUN" --repo "$REPOSITORY" --name "$EVIDENCE_ARTIFACT" --dir "$CI_DOWNLOADS/evidence"
+          } 2>&1 | tee "$CI_EVIDENCE/download.log"
+
+      - name: Select unique canonical archive and matching target evidence
+        id: select
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' 2>&1 | tee "$CI_EVIDENCE/selection.log"
+          import hashlib, json, os, pathlib, re
+          root = pathlib.Path(os.environ['CI_DOWNLOADS']).resolve(strict=True)
+          target = os.environ['TARGET']
+          def checked(path):
+              resolved = path.resolve(strict=True)
+              try:
+                  resolved.relative_to(root)
+              except ValueError:
+                  raise SystemExit('Artifact path escapes download root')
+              if '\n' in str(resolved) or '\r' in str(resolved):
+                  raise SystemExit('Artifact path contains line breaks')
+              if path.is_symlink() or any(parent.is_symlink() for parent in path.parents if parent != root.parent):
+                  raise SystemExit('Symlinked artifact path is forbidden')
+              return resolved
+          for path in root.rglob('*'):
+              if path.is_symlink(): raise SystemExit('Symlink in artifact tree')
+          name = 'ANGLE-' + target + '-arm64-unsigned.tar.gz'
+          archives = [checked(path) for path in (root / 'framework').rglob(name) if path.is_file()]
+          if len(archives) != 1: raise SystemExit('Expected exactly one target framework archive')
+          receipts = [checked(path) for path in (root / 'evidence').rglob('BUILD_RECEIPT.txt')
+                      if path.is_file() and path.parent.name == target
+                      and re.fullmatch(r'[0-9]{8}_graphics_probe', path.parent.parent.name)
+                      and path.parent.parent.parent.name == 'build']
+          if len(receipts) != 1: raise SystemExit('Expected exactly one target evidence directory')
+          evidence = receipts[0].parent
+          for name in ('BUILD_RECEIPT.txt', 'ARTIFACTS.sha256', 'SOURCES.before.sha256', 'SOURCES.after.sha256'):
+              if not checked(evidence / name).is_file(): raise SystemExit('Missing target evidence: ' + name)
+          digest = hashlib.sha256()
+          with archives[0].open('rb') as handle:
+              for block in iter(lambda: handle.read(1024 * 1024), b''): digest.update(block)
+          if digest.hexdigest() != os.environ['ARCHIVE_SHA256'].lower():
+              raise SystemExit('Downloaded framework archive SHA256 mismatch')
+          receipt = dict(line.split('=', 1) for line in receipts[0].read_text().splitlines() if '=' in line)
+          if receipt.get('platform') != target or receipt.get('status') != 'framework_candidate_built':
+              raise SystemExit('Selected receipt is not a successful matching framework build')
+          selection = {'archive': str(archives[0]), 'evidence': str(evidence), 'archive_sha256': digest.hexdigest(), 'platform': target}
+          (pathlib.Path(os.environ['CI_EVIDENCE']) / 'SELECTED_INPUTS.json').write_text(json.dumps(selection, indent=2) + '\n')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('archive=' + str(archives[0]) + '\n')
+              output.write('evidence=' + str(evidence) + '\n')
+          print('Unique canonical paths, platform receipt and archive SHA256: PASS')
+          PY
+
+      - name: Build own app using the verified framework without signing
+        id: build
+        env:
+          SELECTED_ARCHIVE: ${{ steps.select.outputs.archive }}
+          SELECTED_EVIDENCE: ${{ steps.select.outputs.evidence }}
+          BUILD_DATE: ${{ steps.inputs.outputs.build_date }}
+        run: |
+          set -euo pipefail
+          case "$TARGET" in device) sdk=iphoneos ;; simulator) sdk=iphonesimulator ;; esac
+          bash tools/ios/build_graphics_app_probe.sh "$TARGET" --sdk "$sdk" \
+            --archive "$SELECTED_ARCHIVE" --sha256 "$ARCHIVE_SHA256" \
+            --evidence-dir "$SELECTED_EVIDENCE" --date "$BUILD_DATE" \
+            2>&1 | tee "$CI_EVIDENCE/build-entry.log"
+
+      - name: Preserve complete app bundle as a tar archive
+        id: package
+        if: ${{ steps.build.outcome == 'success' }}
+        env:
+          BUILD_DATE: ${{ steps.inputs.outputs.build_date }}
+        run: |
+          set -euo pipefail
+          out="build/${BUILD_DATE}_graphics_app_probe/$TARGET"
+          test -d "$out/artifacts/OriginsGraphicsProbe.app"
+          test ! -e "$out/artifacts/OriginsGraphicsProbe-${TARGET}-arm64-unsigned.app.tar.gz"
+          tar -czf "$out/artifacts/OriginsGraphicsProbe-${TARGET}-arm64-unsigned.app.tar.gz" -C "$out/artifacts" OriginsGraphicsProbe.app
+          shasum -a 256 "$out/artifacts/OriginsGraphicsProbe-${TARGET}-arm64-unsigned.app.tar.gz" > "$out/APP_ARCHIVE.sha256"
+
+      - name: Upload successful unsigned app candidate
+        if: ${{ always() && steps.package.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: origins-graphics-app-${{ env.TARGET }}-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ios_port/build/*_graphics_app_probe/*/artifacts/*.app.tar.gz
+            ios_port/build/*_graphics_app_probe/*/artifacts/*.ipa
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Preserve own source and complete diagnostics, including failures
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: graphics-app-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ios_port/source/ios/graphics_probe/
+            ios_port/tools/ios/build_graphics_app_probe.sh
+            ios_port/work/20261201_graphics_app_probe/ci-evidence/
+            ios_port/build/*_graphics_app_probe/*/*.txt
+            ios_port/build/*_graphics_app_probe/*/*.json
+            ios_port/build/*_graphics_app_probe/*/*.sha256
+            ios_port/build/*_graphics_app_probe/*/COMMANDS.sh
+            ios_port/build/*_graphics_app_probe/*/build.log
+          if-no-files-found: ignore
+          retention-days: 1

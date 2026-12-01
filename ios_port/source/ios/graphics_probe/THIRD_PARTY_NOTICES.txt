@@ -1,0 +1,20 @@
+ANGLE source pin: 686adbb2a39854ab687da009e534f6842a85f453
+Repository: https://chromium.googlesource.com/angle/angle
+
+The accompanying ANGLE-LICENSE.txt is the unmodified ANGLE license at this pin.
+The vendored EGL, GLES3 and KHR headers retain their original Khronos copyright
+and license notices. EGL/{egl.h,eglplatform.h,eglext.h} and GLES3/gl3platform.h
+declare Apache-2.0; the full license is in APACHE-2.0.txt. EGL/eglext_angle.h
+uses the ANGLE BSD-style license. GLES3/gl3.h declares MIT, and KHR/khrplatform.h
+contains the full Khronos permission notice and disclaimer. UPSTREAM_FILES.json
+records each header's immutable source URL and SHA256.
+
+APACHE-2.0.txt source: https://www.apache.org/licenses/LICENSE-2.0.txt
+SHA256: cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
+
+The externally supplied libEGL/libGLESv2 frameworks are build inputs, not source
+vendored by this probe. This development candidate is not a public release or a
+completed third-party binary-license audit. Before redistribution, supply the
+notices for all components linked into that exact ANGLE build, as identified by
+its pinned dependencies and build receipt. No new public distribution is
+authorized or performed by this builder.
