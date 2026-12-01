@@ -11,6 +11,14 @@ on:
         options:
           - device
           - simulator
+      module_set:
+        description: Required native module set in the library and app selfcheck
+        required: true
+        default: core
+        type: choice
+        options:
+          - core
+          - base7
       library_run:
         description: Numeric run ID in this repository containing the verified Python library
         required: true
@@ -40,6 +48,7 @@ jobs:
     timeout-minutes: 20
     env:
       TARGET: ${{ inputs.target || 'device' }}
+      MODULE_SET: ${{ inputs.module_set || 'core' }}
       LIBRARY_RUN: ${{ inputs.library_run }}
       LIBRARY_ATTEMPT: ${{ inputs.library_attempt }}
       LIBRARY_SHA256: ${{ inputs.library_sha256 }}
@@ -68,6 +77,7 @@ jobs:
           mkdir -p "$CI_EVIDENCE"
           die() { printf 'INPUT ERROR: %s\n' "$1" >&2; exit 1; }
           case "$TARGET" in device|simulator) ;; *) die 'Invalid target.' ;; esac
+          case "$MODULE_SET" in core|base7) ;; *) die 'Invalid module set.' ;; esac
           [[ "$LIBRARY_RUN" =~ ^[1-9][0-9]*$ ]] || die 'Run ID must be a positive decimal integer.'
           [[ "$LIBRARY_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || die 'Attempt must be a positive decimal integer.'
           [[ "$LIBRARY_SHA256" =~ ^[[:xdigit:]]{64}$ ]] || die 'Library SHA256 must be exactly 64 hex digits.'
@@ -76,8 +86,8 @@ jobs:
           artifact="python27-stock-evidence-${LIBRARY_RUN}-${LIBRARY_ATTEMPT}"
           printf 'library_artifact=%s\n' "$artifact" >> "$GITHUB_OUTPUT"
           printf 'build_date=%s\n' "$(date -u '+%Y%m%d')" >> "$GITHUB_OUTPUT"
-          printf 'repository=%s\ntarget=%s\nlibrary_run=%s\nlibrary_attempt=%s\nlibrary_artifact=%s\nlibrary_sha256=%s\npyconfig_sha256=%s\n' \
-            "$REPOSITORY" "$TARGET" "$LIBRARY_RUN" "$LIBRARY_ATTEMPT" "$artifact" "$LIBRARY_SHA256" "$PYCONFIG_SHA256" > "$CI_EVIDENCE/REQUEST.txt"
+          printf 'repository=%s\ntarget=%s\nmodule_set=%s\nlibrary_run=%s\nlibrary_attempt=%s\nlibrary_artifact=%s\nlibrary_sha256=%s\npyconfig_sha256=%s\n' \
+            "$REPOSITORY" "$TARGET" "$MODULE_SET" "$LIBRARY_RUN" "$LIBRARY_ATTEMPT" "$artifact" "$LIBRARY_SHA256" "$PYCONFIG_SHA256" > "$CI_EVIDENCE/REQUEST.txt"
 
       - name: Inspect native ARM64 toolchain and own source
         id: preflight
@@ -176,6 +186,11 @@ jobs:
           if sha(library)!=os.environ['LIBRARY_SHA256'].lower() or sha(config)!=os.environ['PYCONFIG_SHA256'].lower():
               raise SystemExit('Independent library/config hash mismatch')
           receipt=json.loads(files['RECEIPT.json'].read_text())
+          if receipt.get('module_set','core') != os.environ['MODULE_SET']:
+              raise SystemExit('Library receipt module set differs from requested app mode')
+          if os.environ['MODULE_SET']=='base7':
+              if receipt.get('base7_sources')!='verified' or receipt.get('base7_'+sdk)!='base7-static-verified-not-executed':
+                  raise SystemExit('Base7 library target was not fully verified')
           expected={'run_id':'ci-'+os.environ['LIBRARY_RUN']+'-'+os.environ['LIBRARY_ATTEMPT'],
                     'cpython_commit':'8d21aa21f2cbc6d50aab3f420bb23be1d081dac4',
                     'cpython_tree':'8133f47ade097d9fa33954a0211ea16b9088bfd3',
@@ -186,7 +201,8 @@ jobs:
           if files['INPUTS.before.sha256'].read_bytes()!=files['INPUTS.after.sha256'].read_bytes():
               raise SystemExit('Source build inputs changed')
           selected={'library':str(library),'pyconfig':str(config),'evidence':str(root),
-                    'sdk':sdk,'library_sha256':sha(library),'pyconfig_sha256':sha(config)}
+                    'sdk':sdk,'module_set':os.environ['MODULE_SET'],
+                    'library_sha256':sha(library),'pyconfig_sha256':sha(config)}
           (pathlib.Path(os.environ['CI_EVIDENCE'])/'SELECTED_INPUTS.json').write_text(json.dumps(selected,indent=2)+'\n')
           with open(os.environ['GITHUB_OUTPUT'],'a') as output:
               for key in ('library','pyconfig','evidence'): output.write(key+'='+selected[key]+'\n')
@@ -228,7 +244,7 @@ jobs:
             --python-source "$PWD/$CI_SOURCE" --evidence-dir "$SELECTED_EVIDENCE" \
             --library "$SELECTED_LIBRARY" --library-sha256 "$LIBRARY_SHA256" \
             --pyconfig "$SELECTED_CONFIG" --pyconfig-sha256 "$PYCONFIG_SHA256" \
-            --date "$BUILD_DATE" 2>&1 | tee "$CI_EVIDENCE/build-entry.log"
+            --date "$BUILD_DATE" --module-set "$MODULE_SET" 2>&1 | tee "$CI_EVIDENCE/build-entry.log"
 
       - name: Verify pinned source stayed clean even if the build failed
         id: upstream_after

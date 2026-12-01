@@ -6,7 +6,15 @@
 #include <cstring>
 #include <vector>
 
+#ifndef ORIGINS_PYTHON_BASE7
+#define ORIGINS_PYTHON_BASE7 0
+#endif
+#if ORIGINS_PYTHON_BASE7 != 0 && ORIGINS_PYTHON_BASE7 != 1
+#error ORIGINS_PYTHON_BASE7 must be 0 or 1
+#endif
+
 namespace {
+const char *const moduleSet = ORIGINS_PYTHON_BASE7 ? "base7" : "core";
 // CPython 2.7 stores these char pointers. Keep their buffers for process life.
 std::vector<char> homeStorage;
 std::vector<char> programStorage;
@@ -141,6 +149,11 @@ PythonProbeResult RunPythonProbe(const std::string &home, const std::string &pro
         PyErr_SetString(PyExc_RuntimeError, "The linked interpreter is not Python 2.7.18");
         ok = false;
     }
+    if (ok) {
+        PyObject *mode = PyString_FromString(moduleSet);
+        ok = mode && PySys_SetObject("_origins_probe_module_set", mode) == 0;
+        Py_XDECREF(mode);
+    }
     if (ok) { module = PyImport_ImportModule("probe_smoke"); ok = module != nullptr; }
     if (ok) { summary = PyObject_GetAttrString(module, "RESULT"); ok = summary != nullptr; }
     if (ok && (!PyDict_Check(summary) || bridgeCalls != 2)) {
@@ -153,7 +166,22 @@ PythonProbeResult RunPythonProbe(const std::string &home, const std::string &pro
         if (!ok) PyErr_SetString(PyExc_AssertionError, "Smoke result did not report success");
     }
     if (ok) {
+        PyObject *mode = PyDict_GetItemString(summary, "module_set"); // Borrowed.
+        ok = mode && PyString_Check(mode) &&
+             std::strcmp(PyString_AS_STRING(mode), moduleSet) == 0;
+        if (!ok) PyErr_SetString(PyExc_AssertionError, "Smoke module set differs from compiled requirement");
+    }
+#if ORIGINS_PYTHON_BASE7
+    if (ok && PyDict_GetItemString(summary, "base7_passed") != Py_True) {
+        PyErr_SetString(PyExc_AssertionError, "All seven native module checks are required");
+        ok = false;
+    }
+#endif
+    if (ok) {
         result.details = "CPython 2.7.18: init + sys/codecs/encodings + C++ hívás + Unicode körút PASS.\n";
+#if ORIGINS_PYTHON_BASE7
+        result.details += "Hét natív modul közvetlen API-ellenőrzése PASS.\n";
+#endif
         result.details += Text(summary);
     } else result.details = "Python-hiba:\n" + FetchException();
     Py_XDECREF(summary); Py_XDECREF(module);

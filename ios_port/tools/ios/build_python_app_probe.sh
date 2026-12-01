@@ -7,13 +7,15 @@ usage() {
 Usage: bash tools/ios/build_python_app_probe.sh device|simulator \
   --sdk iphoneos|iphonesimulator --python-source PATH --evidence-dir PATH \
   --library PATH --library-sha256 HEX --pyconfig PATH --pyconfig-sha256 HEX \
-  [--date YYYYMMDD]
+  [--date YYYYMMDD] [--module-set core|base7]
 
 Supply the pinned CPython 2.7.18 upstream source and the matching target static
 library/generated pyconfig from the same verified R2 evidence artifact.
 Requires existing full Xcode and Python 3; never downloads dependencies.
 Builds ARM64/iOS15 app+archive, with an unsigned IPA only for device.
 No interpreter execution, signing, upload, install or phone interaction.
+core (default) accepts the earlier core receipt without a module_set field.
+base7 requires matching verified library evidence and all seven native checks.
 HELP
 }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -27,6 +29,8 @@ case "$platform" in
 esac
 sdk= upstream= evidence= library= library_sha= pyconfig= pyconfig_sha=
 build_date=$(date -u '+%Y%m%d')
+module_set=core
+module_set_seen=no
 while [ "$#" -gt 0 ]; do
     [ "$#" -ge 2 ] || die 'Missing option value.'
     case "$1" in
@@ -38,10 +42,14 @@ while [ "$#" -gt 0 ]; do
         --pyconfig) pyconfig=$2 ;;
         --pyconfig-sha256) pyconfig_sha=$2 ;;
         --date) build_date=$2 ;;
+        --module-set)
+            [ "$module_set_seen" = no ] || die 'Duplicate module set.'
+            module_set=$2; module_set_seen=yes ;;
         *) die "Unknown option: $1" ;;
     esac
     shift 2
 done
+case "$module_set" in core|base7) ;; *) die 'Module set must be core or base7.' ;; esac
 [ "$sdk" = "$expected_sdk" ] || die 'Explicit SDK must match platform.'
 [ -d "$upstream" ] && [ -d "$evidence" ] && [ -f "$library" ] && [ -f "$pyconfig" ] || die 'Missing explicit upstream/evidence/library/pyconfig input.'
 for digest in "$library_sha" "$pyconfig_sha"; do
@@ -68,7 +76,7 @@ out="$root/build/${build_date}_python_app_probe/$platform"
 mkdir -p "$root/build/${build_date}_python_app_probe"
 mkdir "$out"
 completed=no
-on_exit() { code=$?; if [ "$completed" != yes ]; then printf 'status=failed_or_incomplete\nexit_code=%s\nNo runtime PASS.\n' "$code" > "$out/BUILD_RECEIPT.txt"; fi; }
+on_exit() { code=$?; if [ "$completed" != yes ]; then printf 'status=failed_or_incomplete\nmodule_set=%s\nexit_code=%s\nNo runtime PASS.\n' "$module_set" "$code" > "$out/BUILD_RECEIPT.txt"; fi; }
 trap on_exit EXIT
 inputs=(source/ios/python_app_probe/main.mm source/ios/python_app_probe/Embedding.cpp
         source/ios/python_app_probe/Embedding.hpp source/ios/python_app_probe/probe_smoke.py
@@ -85,9 +93,9 @@ run() { printf '%q ' "$@" >> "$out/COMMANDS.sh"; printf '\n' >> "$out/COMMANDS.s
     printf 'platform=%s\nsdk=%s\nsdk_path=%s\nsdk_version=%s\ntarget=%s\n' "$platform" "$sdk" "$sdk_path" "$(xcrun --sdk "$sdk" --show-sdk-version)" "$triple"
 } > "$out/TOOLCHAIN.txt"
 
-run python3 - "$source_dir" "$upstream" "$evidence" "$library" "$library_sha" "$pyconfig" "$pyconfig_sha" "$sdk" "$out" <<'PY'
+run python3 - "$source_dir" "$upstream" "$evidence" "$library" "$library_sha" "$pyconfig" "$pyconfig_sha" "$sdk" "$out" "$module_set" <<'PY'
 import hashlib, json, pathlib, re, shutil, sys
-source, upstream, evidence, library, library_sha, pyconfig, pyconfig_sha, sdk, out = sys.argv[1:]
+source, upstream, evidence, library, library_sha, pyconfig, pyconfig_sha, sdk, out, module_set = sys.argv[1:]
 source, upstream, evidence, library, pyconfig, out = map(pathlib.Path, (source, upstream, evidence, library, pyconfig, out))
 def sha(path):
     h=hashlib.sha256()
@@ -105,6 +113,8 @@ def checked(path, base):
     return resolved
 metadata=json.loads((source/'UPSTREAM.json').read_text())
 receipt=json.loads((evidence/'RECEIPT.json').read_text())
+if receipt.get('module_set', 'core') != module_set:
+    raise SystemExit('Python library module set differs from requested app mode')
 for key, wanted in {'cpython_commit':metadata['commit'], 'cpython_tree':metadata['tree'], 'upstream':'verified', 'inputs':'unchanged', sdk+'_configure_and_static_library':'static-library-verified-not-executed'}.items():
     if receipt.get(key) != wanted: raise SystemExit('Python library receipt mismatch: '+key)
 if checked(library,evidence) != (evidence/'libraries'/ (sdk+'-libpython2.7.a')).resolve(strict=True):
@@ -115,10 +125,84 @@ manifest={}
 for line in (evidence/'ARTIFACTS.sha256').read_text().splitlines():
     digest, name=line.split(None,1)
     if name.startswith('./'): name=name[2:]
+    if name in manifest: raise SystemExit('Duplicate artifact manifest path')
     manifest[name]=digest.lower()
 for path, relative, wanted in ((library,'libraries/'+sdk+'-libpython2.7.a',library_sha),(pyconfig,sdk+'-pyconfig.h',pyconfig_sha)):
     if sha(path) != wanted.lower() or manifest.get(relative) != wanted.lower():
         raise SystemExit('Artifact SHA256/manifest mismatch: '+relative)
+if module_set == 'base7':
+    for key, wanted in {'base7_sources':'verified', 'base7_'+sdk:'base7-static-verified-not-executed'}.items():
+        if receipt.get(key) != wanted: raise SystemExit('Base7 receipt mismatch: '+key)
+    verified={}
+    def member(name):
+        path=checked(evidence/name,evidence)
+        digest=sha(path)
+        if manifest.get(name) != digest: raise SystemExit('Base7 evidence hash mismatch: '+name)
+        verified[name]=digest
+        return path
+    def hashes(path):
+        entries={}
+        for line in path.read_text().splitlines():
+            digest,name=line.split(None,1)
+            if name in entries or not re.match(r'^[0-9a-f]{64}$',digest):
+                raise SystemExit('Invalid or duplicate base7 hash row')
+            entries[name]=digest
+        return entries
+    for name in ('RECEIPT.json','INPUTS.before.sha256','INPUTS.after.sha256'):
+        member(name)
+    native_names=('mathmodule.c','_math.c','_math.h','_struct.c','binascii.c',
+                  '_collectionsmodule.c','itertoolsmodule.c','_functoolsmodule.c','zlibmodule.c')
+    pinned={'Modules/'+name:sha(checked(upstream/'Modules'/name,upstream)) for name in native_names}
+    expected_native=dict(zip(('Modules/'+name for name in native_names), (
+        '463a61e3fce13ed866d90b4ce4717bd89efa5006f2f4d593f30a3aea82f5736d',
+        'c346fb7eb01890041b3888e5b53f7bedf534c8c44fe107486cdcbf7f0c582cf0',
+        '9d1a830f976c7d0dd064909ebaefd68ae3057a18cf42cf126cc340d19e8244ab',
+        'f3904cc1e5cb481518718216e28eebd082c16e870f1468472cd6af0853c027ba',
+        '1e7bcc1fdb7315051443d5a57cfca44a851a9009191844043db32ce663af6380',
+        'e8f0984cf260fb240dfac3766da465921ae0b895f5133375e17b16e41fe82a0c',
+        'a4c350104c8680adc5c8ce53a7dfe03a02adf145a6ccb0ed450976533231abfc',
+        'dcca38fb95c25941f3b0c85d3b66aba80ad6dc5c7d4b4cf62d9335bda790b2f3',
+        '71d4ea1d5a71e2480efe5c932a8f55b6edd06fb60c72ed8fad87f815140ce8b0')))
+    if pinned != expected_native: raise SystemExit('Pinned base7 native source hash mismatch')
+    for phase in ('expected','before','after'):
+        if hashes(member('BASE7_SOURCES.'+phase+'.sha256')) != pinned:
+            raise SystemExit('Base7 pinned native source provenance mismatch: '+phase)
+    definitions=hashes(member('BASE7_DEFINITIONS.before.sha256'))
+    if definitions != hashes(member('BASE7_DEFINITIONS.after.sha256')):
+        raise SystemExit('Base7 definition drift')
+    if set(definitions) != {'base7/Setup.local','base7/zlib-probe.c','base7/check-base7.py'}:
+        raise SystemExit('Unexpected base7 definitions')
+    for name,digest in definitions.items():
+        if sha(member(name)) != digest: raise SystemExit('Base7 definition hash mismatch')
+    setup_sha=definitions['base7/Setup.local']
+    if receipt.get('base7_setup_sha256') != setup_sha:
+        raise SystemExit('Base7 setup receipt mismatch')
+    if sha(member('base7/'+sdk+'-Setup.local')) != setup_sha:
+        raise SystemExit('Base7 target setup differs from template')
+    for phase in ('before','configured','after','final'):
+        if hashes(member('base7/'+sdk+'-Setup.'+phase+'.sha256')) != {'Modules/Setup.local':setup_sha}:
+            raise SystemExit('Base7 target setup drift: '+phase)
+    config=member('base7/'+sdk+'-config.c')
+    for phase in ('before','after'):
+        if hashes(member('base7/'+sdk+'-config.'+phase+'.sha256')) != {'Modules/config.c':sha(config)}:
+            raise SystemExit('Base7 generated config drift')
+    baseline=set('thread signal posix errno pwd _sre _codecs _weakref zipimport _symtable xxsubtype marshal imp _ast __main__ __builtin__ sys exceptions gc _warnings'.split())
+    additions={'math':'initmath','_struct':'init_struct','binascii':'initbinascii',
+               '_collections':'init_collections','itertools':'inititertools',
+               '_functools':'init_functools','zlib':'initzlib'}
+    rows=re.findall(r'\{\s*"([^"]+)"\s*,\s*([A-Za-z_][A-Za-z0-9_]*|0)\s*\}',config.read_text())
+    if len(rows)!=27 or set(name for name,fn in rows)!=baseline.union(additions):
+        raise SystemExit('Base7 config must contain exactly baseline20 plus seven')
+    if any(dict(rows).get(name)!=fn for name,fn in additions.items()):
+        raise SystemExit('Base7 config init mapping mismatch')
+    registry=json.loads(member('base7/'+sdk+'-MODULES.json').read_text())
+    if (registry.get('module_set')!='base7' or registry.get('module_count')!=27 or
+            len(registry.get('modules',[]))!=27 or set(registry['modules'])!=baseline.union(additions) or
+            registry.get('required_defined_init_symbols')!=sorted('_'+fn for fn in additions.values()) or
+            registry.get('runtime_verified') is not False):
+        raise SystemExit('Base7 registry evidence mismatch')
+    (out/'PYTHON_BASE7_INPUTS.json').write_text(json.dumps({'evidence':str(evidence.resolve()),
+        'verified':verified,'native_sources':pinned,'module_set':'base7'},indent=2)+'\n')
 config_text=pyconfig.read_text()
 if not re.search(r'^#define SIZEOF_VOID_P 8$',config_text,re.M): raise SystemExit('pyconfig does not describe ARM64 pointer size')
 include=out/'include'; include.mkdir()
@@ -143,7 +227,7 @@ shutil.copyfile(source/'probe_smoke.py',home/'probe/probe_smoke.py')
 for name in ('RECEIPT.json','ARTIFACTS.sha256','INPUTS.before.sha256','INPUTS.after.sha256'):
     shutil.copyfile(evidence/name,out/('PYTHON_'+name))
 if (evidence/'INPUTS.before.sha256').read_bytes() != (evidence/'INPUTS.after.sha256').read_bytes(): raise SystemExit('Python build inputs changed')
-(out/'PYTHON_INPUT.json').write_text(json.dumps({'commit':metadata['commit'],'sdk':sdk,'library':str(library),'library_sha256':library_sha.lower(),'pyconfig':str(pyconfig),'pyconfig_sha256':pyconfig_sha.lower()},indent=2)+'\n')
+(out/'PYTHON_INPUT.json').write_text(json.dumps({'commit':metadata['commit'],'sdk':sdk,'module_set':module_set,'library':str(library),'library_sha256':library_sha.lower(),'pyconfig':str(pyconfig),'pyconfig_sha256':pyconfig_sha.lower()},indent=2)+'\n')
 print('Pinned headers/minimal Lib and matching library/pyconfig provenance: PASS')
 PY
 
@@ -167,16 +251,25 @@ xcrun nm -gU "$out/libpython2.7.a" > "$out/ARCHIVE_SYMBOLS.txt"
 for symbol in _Py_InitializeEx _Py_Finalize _PyImport_AppendInittab _init_codecs; do
     grep -Eq "[[:space:]]${symbol}$" "$out/ARCHIVE_SYMBOLS.txt" || die "Required real built-in/API symbol missing: $symbol"
 done
+compile_mode=(-DORIGINS_PYTHON_BASE7=0)
+module_libraries=()
+if [ "$module_set" = base7 ]; then
+    for symbol in _initmath _init_struct _initbinascii _init_collections _inititertools _init_functools _initzlib; do
+        grep -Eq "^[[:space:]]*[0-9a-fA-F]+[[:space:]]+T[[:space:]]+${symbol}$" "$out/ARCHIVE_SYMBOLS.txt" || die "Base7 defined init symbol missing: $symbol"
+    done
+    compile_mode=(-DORIGINS_PYTHON_BASE7=1)
+    module_libraries=(-lz)
+fi
 app="$out/OriginsPythonProbe.app"
 run "$clang" -target "$triple" -isysroot "$sdk_path" -std=c++14 -O2 -Wall -Wextra \
-    -I "$out/include" -c "$source_dir/Embedding.cpp" -o "$out/Embedding.o"
+    "${compile_mode[@]}" -I "$out/include" -c "$source_dir/Embedding.cpp" -o "$out/Embedding.o"
 run "$clang" -target "$triple" -isysroot "$sdk_path" -std=c++14 -fobjc-arc -O2 -Wall -Wextra \
     -I "$out/include" -c "$source_dir/main.mm" -o "$out/main.o"
 # Both measured iOS target configs request -ldl and CoreFoundation. Keep these
 # explicit; do not rely on UIKit/Foundation transitive linkage or host LIBS.
 run "$clang" -target "$triple" -isysroot "$sdk_path" "$out/main.o" "$out/Embedding.o" \
     "$out/libpython2.7.a" -framework UIKit -framework Foundation \
-    -framework CoreFoundation -ldl -o "$app/OriginsPythonProbe"
+    -framework CoreFoundation -ldl "${module_libraries[@]}" -o "$app/OriginsPythonProbe"
 run ditto "$source_dir/Info.plist" "$app/Info.plist"
 run python3 -c 'import pathlib,plistlib,sys; p=pathlib.Path(sys.argv[1]); d=plistlib.loads(p.read_bytes()); sdk=sys.argv[2]; d.update(CFBundleSupportedPlatforms=["iPhoneOS" if sdk=="iphoneos" else "iPhoneSimulator"],DTPlatformName=sdk,DTSDKName=sdk+sys.argv[3]); p.write_bytes(plistlib.dumps(d,sort_keys=False))' "$app/Info.plist" "$sdk" "$(xcrun --sdk "$sdk" --show-sdk-version)"
 run plutil -lint "$app/Info.plist"
@@ -185,6 +278,9 @@ run plutil -lint "$app/Info.plist"
 run xcrun vtool -show-build "$app/OriginsPythonProbe"
 [ "$(xcrun vtool -show-build "$app/OriginsPythonProbe" | awk '$1 == "platform" {print $2}')" = "$macho_name" ] || die 'Wrong app Mach-O platform.'
 xcrun otool -L "$app/OriginsPythonProbe" > "$out/APP_DEPENDENCIES.txt"
+if [ "$module_set" = base7 ]; then
+    grep -Eq '/usr/lib/libz(\.[0-9]+)*\.dylib' "$out/APP_DEPENDENCIES.txt" || die 'Base7 app must link selected SDK libz.'
+fi
 if codesign -d --verbose=4 "$app/OriginsPythonProbe" > "$out/APP_CODESIGN.txt" 2>&1; then
     grep -q 'Signature=adhoc' "$out/APP_CODESIGN.txt" || die 'Unexpected signing identity.'
 else
@@ -217,9 +313,15 @@ for e in m['headers']+m['stdlib']+[m['license']]:
     lines.append(digest+'  '+e['path'])
 (out/'PYTHON_SOURCE.after.sha256').write_text('\n'.join(lines)+'\n')
 if sha(library)!=library_sha.lower() or sha(config)!=config_sha.lower(): raise SystemExit('Library/config changed during app build')
+if (out/'PYTHON_BASE7_INPUTS.json').exists():
+    base7=json.loads((out/'PYTHON_BASE7_INPUTS.json').read_text())
+    for name,digest in base7['verified'].items():
+        if sha(pathlib.Path(base7['evidence'])/name)!=digest: raise SystemExit('Base7 evidence changed during app build')
+    for name,digest in base7['native_sources'].items():
+        if sha(upstream/name)!=digest: raise SystemExit('Base7 native source changed during app build')
 PY
 cmp "$out/PYTHON_SOURCE.before.sha256" "$out/PYTHON_SOURCE.after.sha256"
 (cd "$out/artifacts" && find . -type f -print | sort | while IFS= read -r f; do shasum -a 256 "$f"; done) > "$out/ARTIFACTS.sha256"
-printf 'status=python_app_candidate_built\nplatform=%s\narchitecture=arm64\nminimum_ios=15.0\nNOT VERIFIED: interpreter execution, imports, Unicode, C++ bridge, finalization, full stdlib/native modules or phone E2E.\n' "$platform" > "$out/BUILD_RECEIPT.txt"
+printf 'status=python_app_candidate_built\nplatform=%s\nmodule_set=%s\narchitecture=arm64\nminimum_ios=15.0\nNOT VERIFIED: interpreter execution, imports, Unicode, C++ bridge, finalization, full stdlib/native modules or phone E2E.\n' "$platform" "$module_set" > "$out/BUILD_RECEIPT.txt"
 completed=yes
 printf 'Python app build candidate only: %s\n' "$out/artifacts"
