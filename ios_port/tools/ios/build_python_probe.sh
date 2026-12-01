@@ -1,5 +1,5 @@
 #!/bin/bash
-# macOS Bash 3.2 compatible. Reviewed host-only patch; never an iOS Python PASS.
+# macOS Bash 3.2 compatible. Static iOS library probe; never an iOS runtime PASS.
 set -euo pipefail
 export LC_ALL=C
 export GIT_TERMINAL_PROMPT=0
@@ -11,9 +11,9 @@ Usage: bash tools/ios/build_python_probe.sh --run-id NEW_IDENTIFIER
 
 Requires macOS, full Xcode, Apple Clang, both iOS SDKs, Git and Make.
 Measures device and simulator ABIs before the reviewed CPython host/target probe.
-Exit 2: expected Darwin cross-configure blocker. Exit 1: another failure.
-Exit 0: diagnostic completed; still NOT an iOS interpreter validation.
-Applies one hash-checked host ARM64 configure patch. No package install, signing or publishing.
+Exit 1: a measured ABI, bootstrap, configure, library or verification failure.
+Exit 0: both static libraries verified; still NOT an iOS interpreter runtime validation.
+Applies hash-checked host and iOS configure patches. No install, signing or publishing.
 HELP
 }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -39,6 +39,7 @@ inputs=(
     source/ios/python_probe/abi_probe.c
     source/ios/python_probe/UPSTREAM.json
     source/ios/python_probe/host-arm64.patch
+    source/ios/python_probe/ios-cross.patch
     source/ios/python_probe/README.md
     source/ios/python_probe/NOTICE
     tools/ios/build_python_probe.sh
@@ -62,7 +63,7 @@ out="$root/build/python_probe/$run_id"
 [ ! -e "$out" ] && [ ! -L "$out" ] || die "Output already exists; preserve it and choose a new --run-id: $out"
 mkdir -p "$root/build/python_probe"
 mkdir "$out" || die 'Cannot exclusively create the output directory.'
-mkdir -p "$out/evidence/logs" "$out/evidence/abi" "$out/host" "$out/iphoneos"
+mkdir -p "$out/evidence/logs" "$out/evidence/abi" "$out/host" "$out/iphoneos" "$out/iphonesimulator"
 evidence="$out/evidence"
 printf '# Recorded diagnostic commands; not an automatic retry script.\n' > "$evidence/COMMANDS.sh"
 printf 'step\tstarted_utc\tfinished_utc\texit_code\n' > "$evidence/COMMAND_STATUS.tsv"
@@ -79,12 +80,20 @@ patches_applied=false
 patch_sha256=
 host_status=not-run
 target_status=not-run
+device_status=not-run
+simulator_status=not-run
+target_patch_status=not-applied
+target_patch_sha256=
+final_patch_prefix=HOST_PATCH
 source_status=not-checked
 overall=incomplete
 last_rc=0
 device_sdk=
 device_clang=
 device_ready=no
+simulator_sdk=
+simulator_clang=
+simulator_ready=no
 host_python=
 curated_logs=()
 
@@ -157,15 +166,15 @@ finalize() {
     fi
 
     if [ "$patches_applied" = true ] && [ "$upstream_status" = verified ]; then
-        run_capture upstream-final-patch-hashes "$out/upstream" shasum -a 256 -c "$evidence/HOST_PATCH.after.sha256"
+        run_capture upstream-final-patch-hashes "$out/upstream" shasum -a 256 -c "$evidence/$final_patch_prefix.after.sha256"
         if [ "$last_rc" -ne 0 ]; then host_patch_status=drift; fi
         run_capture upstream-final-diff "$out/upstream" git diff --no-ext-diff --binary --full-index
-        if [ "$last_rc" -ne 0 ] || ! cmp -s "$evidence/HOST_PATCH.diff" "$evidence/logs/upstream-final-diff.log"; then host_patch_status=drift; fi
+        if [ "$last_rc" -ne 0 ] || ! cmp -s "$evidence/$final_patch_prefix.diff" "$evidence/logs/upstream-final-diff.log"; then host_patch_status=drift; fi
         if [ "$host_patch_status" != applied-verified ]; then overall=upstream-drift; final_rc=1; fi
     fi
 
     # Only these configure diagnostics may cross into the curated payload.
-    for file in host/config.log host/pyconfig.h iphoneos/config.log iphoneos/pyconfig.h; do
+    for file in host/config.log host/pyconfig.h iphoneos/config.log iphoneos/pyconfig.h iphonesimulator/config.log iphonesimulator/pyconfig.h; do
         if [ -f "$out/$file" ] && [ ! -L "$out/$file" ]; then
             destination=${file//\//-}
             cp "$out/$file" "$evidence/$destination" || final_rc=1
@@ -177,9 +186,10 @@ finalize() {
 
     printf 'status=%s\nexit_code=%s\nabi_device=%s\nabi_simulator=%s\nupstream=%s\nhost=%s\ntarget_configure=%s\nhost_arm64_patch=%s\npatches_applied=%s\nios_interpreter_pass=false\n' \
         "$overall" "$final_rc" "$abi_device" "$abi_simulator" "$upstream_status" "$host_status" "$target_status" "$host_patch_status" "$patches_applied" > "$evidence/STATUS.txt"
+    printf 'iphoneos=%s\niphonesimulator=%s\nios_cross_patch=%s\n' "$device_status" "$simulator_status" "$target_patch_status" >> "$evidence/STATUS.txt"
     cat > "$evidence/RECEIPT.json" <<JSON
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "started_utc": "$started_utc",
   "finished_utc": "$(date -u '+%Y-%m-%dT%H:%M:%SZ')",
   "run_id": "$run_id",
@@ -193,7 +203,13 @@ finalize() {
   "abi_device": "$abi_device",
   "abi_simulator": "$abi_simulator",
   "host_bootstrap": "$host_status",
-  "iphoneos_configure": "$target_status",
+  "iphoneos_configure_and_static_library": "$device_status",
+  "iphonesimulator_configure_and_static_library": "$simulator_status",
+  "target_summary": "$target_status",
+  "ios_cross_patch": "$target_patch_status",
+  "ios_cross_patch_sha256": "$target_patch_sha256",
+  "ipv6_configuration": "explicit upstream --enable-ipv6 cross option; SDK compile/link probes retained",
+  "unverified_runtime": ["iOS interpreter execution", "getaddrinfo and IPv6 socket behavior", "full stdlib and extension modules"],
   "ios_interpreter_pass": false,
   "game_or_android_sources": false,
   "patches_applied": $patches_applied,
@@ -211,7 +227,13 @@ JSON
         INPUTS.before.sha256 INPUTS.after.sha256 CPYTHON_LICENSE.txt
         HOST_ARM64.patch HOST_PATCH_MANIFEST.json HOST_PATCH.input.sha256
         HOST_PATCH.before.sha256 HOST_PATCH.after.sha256 HOST_PATCH.diff HOST_PATCH.status
+        IOS_CROSS.patch TARGET_PATCH_MANIFEST.json TARGET_PATCH.input.sha256
+        TARGET_PATCH.before.sha256 TARGET_PATCH.after.sha256 TARGET_PATCH.diff
         host-config.log host-pyconfig.h iphoneos-config.log iphoneos-pyconfig.h
+        iphonesimulator-config.log iphonesimulator-pyconfig.h
+        libraries/iphoneos-libpython2.7.a libraries/iphonesimulator-libpython2.7.a
+        abi/target-platform.c
+        build-interpreter.mk
         abi/device-predefined.txt abi/device.ll
         abi/simulator-predefined.txt abi/simulator.ll
     )
@@ -279,7 +301,24 @@ for platform in device simulator; do
     if [ "$ready" = yes ]; then
         if [ "$platform" = device ]; then
             device_sdk=$sdk_path; device_clang=$clang_path; device_ready=yes
+        else
+            simulator_sdk=$sdk_path; simulator_clang=$clang_path; simulator_ready=yes
         fi
+        if [ "$platform" = device ]; then expect_simulator=0; else expect_simulator=1; fi
+        cat > "$evidence/abi/target-platform.c" <<'C'
+#include <TargetConditionals.h>
+#if !defined(__arm64__) || !defined(__LP64__) || !TARGET_OS_IPHONE || TARGET_OS_MACCATALYST
+#error Unexpected Apple target
+#endif
+#if TARGET_OS_SIMULATOR != EXPECT_SIMULATOR
+#error Device/simulator SDK mismatch
+#endif
+_Static_assert(sizeof(void *) == 8 && sizeof(long) == 8, "Expected ARM64 LP64 ABI");
+int ios_probe_target_platform;
+C
+        run_capture "$platform-sdk-platform" "$root" "$clang_path" -target "$triple" -isysroot "$sdk_path" \
+            -std=c11 -DEXPECT_SIMULATOR="$expect_simulator" -c "$evidence/abi/target-platform.c" -o "$out/$platform-platform.o"
+        [ "$last_rc" -eq 0 ] || die 'Selected SDK/triple failed the target platform check.'
         run_capture "$platform-predefined" "$root" "$clang_path" -target "$triple" -isysroot "$sdk_path" -dM -E -x c /dev/null
         macros_rc=$last_rc
         if [ "$macros_rc" -eq 0 ]; then
@@ -413,45 +452,127 @@ MAKE
     fi
 fi
 
-if [ "$host_status" = bootstrapped-host-only ] && [ "$device_ready" = yes ]; then
+if [ "$host_status" = bootstrapped-host-only ]; then
+    # Apply the target-only patch after the already validated native bootstrap.
+    patch_path="$root/source/ios/python_probe/ios-cross.patch"
+    [ "$(plutil -extract upstream_patches.1.path raw -o - "$metadata")" = source/ios/python_probe/ios-cross.patch ] || die 'Unexpected target patch path.'
+    target_patch_sha256=$(plutil -extract upstream_patches.1.sha256 raw -o - "$metadata")
+    [[ "$target_patch_sha256" =~ ^[0-9a-f]{64}$ ]] || die 'Invalid target patch hash.'
+    cp "$patch_path" "$evidence/IOS_CROSS.patch"
+    cp "$metadata" "$evidence/TARGET_PATCH_MANIFEST.json"
+    printf '%s  %s\n' "$target_patch_sha256" "$patch_path" > "$evidence/TARGET_PATCH.input.sha256"
+    run_capture target-patch-input "$root" shasum -a 256 -c "$evidence/TARGET_PATCH.input.sha256"
+    [ "$last_rc" -eq 0 ] || die 'Target patch hash mismatch.'
+    for phase in before after; do
+        : > "$evidence/TARGET_PATCH.$phase.sha256"
+        for index in 0 1; do
+            path=$(plutil -extract "upstream_patches.1.files.$index.path" raw -o - "$metadata")
+            case "$index:$path" in 0:configure|1:configure.ac) ;; *) die 'Unexpected target patch file allowlist.' ;; esac
+            digest=$(plutil -extract "upstream_patches.1.files.$index.${phase}_sha256" raw -o - "$metadata")
+            [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || die 'Invalid target patched-file hash.'
+            printf '%s  %s\n' "$digest" "$path" >> "$evidence/TARGET_PATCH.$phase.sha256"
+        done
+    done
+    run_capture target-patch-preimages "$src" shasum -a 256 -c "$evidence/TARGET_PATCH.before.sha256"
+    [ "$last_rc" -eq 0 ] || die 'Target preimage mismatch.'
+    run_capture target-patch-check "$src" git apply --check "$patch_path"
+    [ "$last_rc" -eq 0 ] || die 'Target patch does not apply.'
+    run_capture target-patch-apply "$src" git apply "$patch_path"
+    [ "$last_rc" -eq 0 ] || die 'Target patch application failed.'
+    # From here finalize must compare the combined postimage, even on failure.
+    final_patch_prefix=TARGET_PATCH
+    target_patch_status=applied-unverified
+    run_capture target-patch-diff "$src" git diff --no-ext-diff --binary --full-index
+    [ "$last_rc" -eq 0 ] || die 'Cannot record combined patch diff.'
+    cp "$evidence/logs/target-patch-diff.log" "$evidence/TARGET_PATCH.diff"
+    run_capture target-patch-postimages "$src" shasum -a 256 -c "$evidence/TARGET_PATCH.after.sha256"
+    [ "$last_rc" -eq 0 ] || die 'Target postimage mismatch.'
+    target_patch_status=applied-verified
     run_capture build-triplet "$root" sh "$src/config.guess"
-    if [ "$last_rc" -eq 0 ]; then
-        build_triplet=$(cat "$evidence/logs/build-triplet.log")
-        run_capture iphoneos-configure "$out/iphoneos" env PYTHON_FOR_BUILD="$host_python" PYTHONPATH="$src/Lib" \
-            CC="$device_clang" CFLAGS="-target arm64-apple-ios15.0 -isysroot $device_sdk" \
-            LDFLAGS="-target arm64-apple-ios15.0 -isysroot $device_sdk" \
-            "$src/configure" --build="$build_triplet" --host=aarch64-apple-darwin --without-ensurepip --disable-shared \
-            ac_cv_file__dev_ptmx=no ac_cv_file__dev_ptc=no
-        if [ "$last_rc" -eq 0 ]; then
-            target_status=configured-not-built-or-executed
-        elif grep -q 'cross build not supported for aarch64-apple-darwin' "$evidence/logs/iphoneos-configure.log"; then
-            target_status=expected-blocked-darwin-cross-configure
+    [ "$last_rc" -eq 0 ] || die 'Cannot identify build machine.'
+    build_triplet=$(cat "$evidence/logs/build-triplet.log")
+    # Preserve upstream's deferred Make variable expansion and target context.
+    # The executable is the measured host BUILDPYTHON (including .exe if needed).
+    host_command=$(printf '%q' "$host_python")
+    build_python='env -u PYTHONHOME -u PYTHONSTARTUP _PYTHON_PROJECT_BASE="$(abs_builddir)" _PYTHON_HOST_PLATFORM="$(_PYTHON_HOST_PLATFORM)" PYTHONPATH="$(srcdir)/Lib:$(srcdir)/Lib/$(PLATDIR)" '"$host_command"' -B -S'
+    cat > "$evidence/build-interpreter.mk" <<'MAKE'
+.PHONY: ios-probe-build-interpreter
+ios-probe-build-interpreter:
+	@$(PYTHON_FOR_BUILD) -c 'import os,sys,sysconfig; assert sys.version_info[:3] == (2,7,18); assert sysconfig.get_platform() == os.environ["EXPECT_PYTHON_PLATFORM"]; print(sys.executable); print(sysconfig.get_platform())'
+MAKE
+    mkdir "$evidence/libraries"
+    for platform in iphoneos iphonesimulator; do
+        if [ "$platform" = iphoneos ]; then
+            sdk_path=$device_sdk; clang_path=$device_clang; ready=$device_ready
+            triple=arm64-apple-ios15.0; expected_platform_number=2
         else
-            target_status=unexpected-configure-failure
+            sdk_path=$simulator_sdk; clang_path=$simulator_clang; ready=$simulator_ready
+            triple=arm64-apple-ios15.0-simulator; expected_platform_number=7
         fi
-    else
-        target_status=build-triplet-failed
-    fi
-else
-    target_status=not-attempted-prerequisite-failed
+        this_status=toolchain-unavailable
+        if [ "$ready" = yes ]; then
+            run_capture "$platform-ar-path" "$root" xcrun --sdk "$platform" --find ar
+            target_ar=$(cat "$evidence/logs/$platform-ar-path.log")
+            [ "$last_rc" -eq 0 ] && [ -x "$target_ar" ] || die 'Target ar unavailable.'
+            run_capture "$platform-ranlib-path" "$root" xcrun --sdk "$platform" --find ranlib
+            target_ranlib=$(cat "$evidence/logs/$platform-ranlib-path.log")
+            [ "$last_rc" -eq 0 ] && [ -x "$target_ranlib" ] || die 'Target ranlib unavailable.'
+            # /dev/ptmx and /dev/ptc are deliberately disabled features of this
+            # standalone probe, not guessed target filesystem measurements.
+            run_capture "$platform-configure" "$out/$platform" env -u MACOSX_DEPLOYMENT_TARGET -u PYTHONHOME \
+                PYTHON_FOR_BUILD="$build_python" PYTHON_FOR_REGEN="$host_command -B -S" PYTHON_IOS_PLATFORM="$platform" \
+                CC="$clang_path" CPPFLAGS="-target $triple -isysroot $sdk_path" \
+                CFLAGS="-target $triple -isysroot $sdk_path" LDFLAGS="-target $triple -isysroot $sdk_path" \
+                AR="$target_ar" RANLIB="$target_ranlib" \
+                "$src/configure" --build="$build_triplet" --host=aarch64-apple-darwin \
+                --without-ensurepip --disable-shared --disable-toolbox-glue --enable-ipv6 \
+                ac_cv_file__dev_ptmx=no ac_cv_file__dev_ptc=no
+            this_status=configure-failed
+            if [ "$last_rc" -eq 0 ]; then
+                run_capture "$platform-build-interpreter" "$out/$platform" env EXPECT_PYTHON_PLATFORM="darwin-arm64-$platform" \
+                    make -s --no-print-directory -f Makefile -f "$evidence/build-interpreter.mk" ios-probe-build-interpreter
+                this_status=build-interpreter-failed
+                if [ "$last_rc" -eq 0 ]; then
+                    # Build only the core archive: no target interpreter or
+                    # shared extensions are run and no source is regenerated.
+                    run_capture "$platform-static-library" "$out/$platform" make -j2 libpython2.7.a \
+                        "PGEN=$out/host/Parser/pgen" "PYTHON_FOR_REGEN=$host_command -B -S"
+                    this_status=static-library-failed
+                    if [ "$last_rc" -eq 0 ]; then
+                        archive="$out/$platform/libpython2.7.a"
+                        [ -f "$archive" ] && [ ! -L "$archive" ] || die 'Missing target archive.'
+                        run_capture "$platform-archive-members" "$root" "$target_ar" -t "$archive"
+                        [ "$last_rc" -eq 0 ] || die 'Cannot inspect archive members.'
+                        run_capture "$platform-archive-architecture" "$root" xcrun lipo -archs "$archive"
+                        [ "$last_rc" -eq 0 ] && [ "$(cat "$evidence/logs/$platform-archive-architecture.log")" = arm64 ] || die 'Archive is not ARM64-only.'
+                        run_capture "$platform-archive-load-commands" "$root" xcrun otool -l "$archive"
+                        [ "$last_rc" -eq 0 ] || die 'Cannot inspect archive load commands.'
+                        run_capture "$platform-archive-platform-check" "$out/host" env -u PYTHONHOME PYTHONPATH="$src/Lib" \
+                            "$host_python" -B -S -c 'import re,sys; text=open(sys.argv[1]).read(); members=[x for x in open(sys.argv[2]).read().splitlines() if x and not x.startswith("__.SYMDEF")]; blocks=re.findall(r"cmd LC_BUILD_VERSION\s+(.*?)(?=Load command|\Z)",text,re.S); assert len(blocks)==len(members)>0,(len(blocks),len(members)); assert not re.search(r"cmd LC_VERSION_MIN_",text); expected=int(sys.argv[3]); assert all(re.search(r"platform\s+%s\s"%expected,b) and re.search(r"minos\s+15\.0(?:\.0)?\s",b) for b in blocks); print("arm64-static-platform-ok: %d members"%len(members))' \
+                            "$evidence/logs/$platform-archive-load-commands.log" "$evidence/logs/$platform-archive-members.log" "$expected_platform_number"
+                        [ "$last_rc" -eq 0 ] || die 'Archive platform/minimum-OS mismatch.'
+                        cp "$archive" "$evidence/libraries/$platform-libpython2.7.a"
+                        this_status=static-library-verified-not-executed
+                    fi
+                fi
+            fi
+        fi
+        if [ "$platform" = iphoneos ]; then device_status=$this_status; else simulator_status=$this_status; fi
+    done
 fi
 
 if [ "$abi_device" != measured-not-executed ] || [ "$abi_simulator" != measured-not-executed ]; then
     overall=abi-measurement-failed
-    exit 1
 elif [ "$upstream_status" != verified ]; then
     overall=upstream-fetch-or-pin-failed
-    exit 1
 elif [ "$host_status" != bootstrapped-host-only ]; then
     overall=host-bootstrap-failed
-    exit 1
-elif [ "$target_status" = expected-blocked-darwin-cross-configure ]; then
-    overall=expected-blocked
-    exit 2
-elif [ "$target_status" = configured-not-built-or-executed ]; then
-    overall=diagnostic-complete-target-configured
+elif [ "$device_status" = static-library-verified-not-executed ] && [ "$simulator_status" = static-library-verified-not-executed ]; then
+    target_status=both-static-libraries-verified-not-executed
+    overall=static-libraries-verified-not-executed
     exit 0
 else
-    overall=unexpected-target-configure-failure
-    exit 1
+    target_status=one-or-both-targets-failed
+    overall=target-configure-or-static-library-failed
 fi
+exit 1

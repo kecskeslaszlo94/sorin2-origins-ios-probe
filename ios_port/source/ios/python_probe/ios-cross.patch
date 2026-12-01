@@ -1,0 +1,190 @@
+diff --git a/configure b/configure
+index c40ec12..9686e2a 100755
+--- a/configure
++++ b/configure
+@@ -3281,6 +3281,13 @@ then
+        # `define_xopen_source' in the case statement below. For the
+        # current supported cross builds, this macro is not adjusted.
+ 	case "$host" in
++	aarch64-apple-darwin*)
++		case "$PYTHON_IOS_PLATFORM" in
++		iphoneos|iphonesimulator) ;;
++		*) as_fn_error $? "set PYTHON_IOS_PLATFORM to iphoneos or iphonesimulator" "$LINENO" 5 ;;
++		esac
++		ac_sys_system=Darwin
++		;;
+ 	*-*-linux*)
+ 		ac_sys_system=Linux
+ 		;;
+@@ -3321,6 +3328,9 @@ fi
+ 
+ if test "$cross_compiling" = yes; then
+ 	case "$host" in
++	aarch64-apple-darwin*)
++		_host_cpu="arm64-$PYTHON_IOS_PLATFORM"
++		;;
+ 	*-*-linux*)
+ 		case "$host_cpu" in
+ 		arm*)
+@@ -6186,6 +6196,8 @@ $as_echo "$CC" >&6; }
+         #       below to pick either 10.3, 10.4, or 10.5 as the target.
+         # 4. If we are running on OS X 10.2 or earlier, good luck!
+ 
++        # iOS deployment is selected by clang -target, never the build Mac.
++        if test "$cross_compiling" != yes; then
+         { $as_echo "$as_me:${as_lineno-$LINENO}: checking which MACOSX_DEPLOYMENT_TARGET to use" >&5
+ $as_echo_n "checking which MACOSX_DEPLOYMENT_TARGET to use... " >&6; }
+         cur_target_major=`sw_vers -productVersion | \
+@@ -6227,6 +6239,8 @@ $as_echo_n "checking which MACOSX_DEPLOYMENT_TARGET to use... " >&6; }
+         { $as_echo "$as_me:${as_lineno-$LINENO}: result: $MACOSX_DEPLOYMENT_TARGET" >&5
+ $as_echo "$MACOSX_DEPLOYMENT_TARGET" >&6; }
+ 
++        fi
++
+         # end of Darwin* tests
+         ;;
+ 	OSF*)
+@@ -8428,7 +8442,11 @@ case $ac_sys_system/$ac_sys_release in
+             LIBTOOL_CRUFT=""
+     fi
+     if test "$cross_compiling" = yes; then :
+-  ac_osx_32bit=yes
++  case "$ac_cv_sizeof_long" in
++      4) ac_osx_32bit=yes ;;
++      8) ac_osx_32bit=no ;;
++      *) as_fn_error $? "unsupported Darwin long size" "$LINENO" 5 ;;
++    esac
+ else
+   cat confdefs.h - <<_ACEOF >conftest.$ac_ext
+ /* end confdefs.h.  */
+@@ -8467,14 +8485,14 @@ fi
+     		;;
+     	esac
+     else
+-    	case `/usr/bin/arch` in
++    	case `if test "$cross_compiling" = yes; then echo "$host_cpu"; else /usr/bin/arch; fi` in
+     	i386)
+     		MACOSX_DEFAULT_ARCH="x86_64"
+     		;;
+     	ppc)
+     		MACOSX_DEFAULT_ARCH="ppc64"
+     		;;
+-    	arm64)
++    	arm64|aarch64)
+     		MACOSX_DEFAULT_ARCH="arm64"
+     		;;
+     	*)
+@@ -8639,7 +8657,7 @@ then
+ 				sed 's/\([0-9]*\)\.\([0-9]*\).*/\1/'`
+ 		dep_target_minor=`echo ${MACOSX_DEPLOYMENT_TARGET} | \
+ 				sed 's/\([0-9]*\)\.\([0-9]*\).*/\2/'`
+-		if test ${dep_target_major} -eq 10 && \
++		if test "$cross_compiling" != yes && test ${dep_target_major} -eq 10 && \
+ 		   test ${dep_target_minor} -le 2
+ 		then
+ 			# building for OS X 10.0 through 10.2
+@@ -11318,7 +11336,8 @@ Darwin/*)
+ 	_CUR_CFLAGS="${CFLAGS}"
+ 	_CUR_LDFLAGS="${LDFLAGS}"
+ 	CFLAGS="${CFLAGS} -Wl,-search_paths_first"
+-	LDFLAGS="${LDFLAGS} -Wl,-search_paths_first -L/usr/local/lib"
++	LDFLAGS="${LDFLAGS} -Wl,-search_paths_first"
++	if test "$cross_compiling" != yes; then LDFLAGS="$LDFLAGS -L/usr/local/lib"; fi
+ 	;;
+ esac
+ 
+diff --git a/configure.ac b/configure.ac
+index 288e4ae..d3c6da8 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -334,6 +334,13 @@ then
+        # `define_xopen_source' in the case statement below. For the
+        # current supported cross builds, this macro is not adjusted.
+ 	case "$host" in
++	aarch64-apple-darwin*)
++		case "$PYTHON_IOS_PLATFORM" in
++		iphoneos|iphonesimulator) ;;
++		*) AC_MSG_ERROR([set PYTHON_IOS_PLATFORM to iphoneos or iphonesimulator]) ;;
++		esac
++		ac_sys_system=Darwin
++		;;
+ 	*-*-linux*)
+ 		ac_sys_system=Linux
+ 		;;
+@@ -374,6 +381,9 @@ fi
+ AC_SUBST(_PYTHON_HOST_PLATFORM)
+ if test "$cross_compiling" = yes; then
+ 	case "$host" in
++	aarch64-apple-darwin*)
++		_host_cpu="arm64-$PYTHON_IOS_PLATFORM"
++		;;
+ 	*-*-linux*)
+ 		case "$host_cpu" in
+ 		arm*)
+@@ -1237,6 +1247,8 @@ yes)
+         #       below to pick either 10.3, 10.4, or 10.5 as the target.
+         # 4. If we are running on OS X 10.2 or earlier, good luck!
+ 
++        # iOS deployment is selected by clang -target, never the build Mac.
++        if test "$cross_compiling" != yes; then
+         AC_MSG_CHECKING(which MACOSX_DEPLOYMENT_TARGET to use)
+         cur_target_major=`sw_vers -productVersion | \
+                 sed 's/\([[0-9]]*\)\.\([[0-9]]*\).*/\1/'`
+@@ -1276,6 +1288,8 @@ yes)
+         EXPORT_MACOSX_DEPLOYMENT_TARGET=''
+         AC_MSG_RESULT($MACOSX_DEPLOYMENT_TARGET)
+ 
++        fi
++
+         # end of Darwin* tests
+         ;;
+ 	OSF*)
+@@ -2044,7 +2058,11 @@ case $ac_sys_system/$ac_sys_release in
+       	  return 1;
+       }
+     }
+-    ]])],[ac_osx_32bit=yes],[ac_osx_32bit=no],[ac_osx_32bit=yes])
++    ]])],[ac_osx_32bit=yes],[ac_osx_32bit=no],[case "$ac_cv_sizeof_long" in
++      4) ac_osx_32bit=yes ;;
++      8) ac_osx_32bit=no ;;
++      *) AC_MSG_ERROR([unsupported Darwin long size]) ;;
++    esac])
+     
+     if test "${ac_osx_32bit}" = "yes"; then
+     	case `/usr/bin/arch` in
+@@ -2059,14 +2077,14 @@ case $ac_sys_system/$ac_sys_release in
+     		;;
+     	esac
+     else
+-    	case `/usr/bin/arch` in
++    	case `if test "$cross_compiling" = yes; then echo "$host_cpu"; else /usr/bin/arch; fi` in
+     	i386) 
+     		MACOSX_DEFAULT_ARCH="x86_64" 
+     		;;
+     	ppc) 
+     		MACOSX_DEFAULT_ARCH="ppc64" 
+     		;;
+-    	arm64)
++    	arm64|aarch64)
+     		MACOSX_DEFAULT_ARCH="arm64"
+     		;;
+     	*)
+@@ -2219,7 +2237,7 @@ then
+ 				sed 's/\([[0-9]]*\)\.\([[0-9]]*\).*/\1/'`
+ 		dep_target_minor=`echo ${MACOSX_DEPLOYMENT_TARGET} | \
+ 				sed 's/\([[0-9]]*\)\.\([[0-9]]*\).*/\2/'`
+-		if test ${dep_target_major} -eq 10 && \
++		if test "$cross_compiling" != yes && test ${dep_target_major} -eq 10 && \
+ 		   test ${dep_target_minor} -le 2
+ 		then
+ 			# building for OS X 10.0 through 10.2
+@@ -3323,7 +3341,8 @@ Darwin/*)
+ 	_CUR_CFLAGS="${CFLAGS}"
+ 	_CUR_LDFLAGS="${LDFLAGS}"
+ 	CFLAGS="${CFLAGS} -Wl,-search_paths_first"
+-	LDFLAGS="${LDFLAGS} -Wl,-search_paths_first -L/usr/local/lib"
++	LDFLAGS="${LDFLAGS} -Wl,-search_paths_first"
++	if test "$cross_compiling" != yes; then LDFLAGS="$LDFLAGS -L/usr/local/lib"; fi
+ 	;;
+ esac
+ 

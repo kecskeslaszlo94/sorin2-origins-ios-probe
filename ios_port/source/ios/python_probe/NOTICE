@@ -1,4 +1,4 @@
-Standalone CPython 2.7.18 diagnostic with a reviewed host ARM64 configure patch
+Standalone CPython 2.7.18 diagnostic with reviewed host and iOS configure patches
 
 The new probe and orchestration files do not contain game or Android code.
 They retrieve the official CPython source at runtime from:
@@ -14,6 +14,10 @@ The local host-arm64.patch adds ARM64 recognition only to the 64-bit Darwin
 architecture branch of configure.ac and generated configure. Its preimage,
 postimage and patch SHA-256 values are recorded in UPSTREAM.json.
 The upstream commit/tree remain pinned; the worktree is explicitly patched.
+The separate ios-cross.patch enables the narrow ARM64 Darwin/iOS cross path,
+uses compiler-measured target bitness and target CPU, and isolates native macOS
+deployment and library-search settings. It is applied after host bootstrap.
+Both patches and both configure files have manifest-recorded SHA-256 values.
 No BeeWare, Kivy, OpenSSL, libffi, game, or Android patch is included.
 Historical port references are not executable dependencies of this probe.
 Python 2.7 is end-of-life; this is a compatibility investigation, not a

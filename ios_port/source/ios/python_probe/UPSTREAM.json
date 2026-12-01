@@ -1,5 +1,5 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "repository": "https://github.com/python/cpython.git",
   "tag": "v2.7.18",
   "commit": "8d21aa21f2cbc6d50aab3f420bb23be1d081dac4",
@@ -24,6 +24,23 @@
           "after_sha256": "741169e17aa7317c3ba38bd72e89a3b5dba309dcf0e435098db6ee152bf36ed2"
         }
       ]
+    },
+    {
+      "path": "source/ios/python_probe/ios-cross.patch",
+      "sha256": "2507bab413984eba6855aa743492fc3819a92766652248fe0168618a90b71840",
+      "scope": "ARM64 Darwin cross configure for explicitly selected iPhoneOS or iPhoneSimulator; compiler-measured bitness and target architecture; no host macOS deployment or native package library path.",
+      "files": [
+        {
+          "path": "configure",
+          "before_sha256": "08432c926adad3a61f1f5da2b45883ad13716fce489fe44a1b5725fcf1132217",
+          "after_sha256": "985e77088c4e22ef12bc2391fced306e90ea4d049fcb0e8c4edd72a9fb874728"
+        },
+        {
+          "path": "configure.ac",
+          "before_sha256": "741169e17aa7317c3ba38bd72e89a3b5dba309dcf0e435098db6ee152bf36ed2",
+          "after_sha256": "d651f9c925db82905272159d376c3eeb07b954b125200507fb3e58b465ef4514"
+        }
+      ]
     }
   ],
   "game_or_android_sources": false,
@@ -32,5 +49,13 @@
     "device": "arm64-apple-ios15.0",
     "simulator": "arm64-apple-ios15.0-simulator"
   },
-  "expected_blocker": "Stock cross configure accepts Linux/Cygwin, not Darwin/iOS. This diagnostic does not establish an iOS interpreter PASS."
+  "validation_scope": "Both SDK ABI probes, host bootstrap and target static libraries. No iOS interpreter execution or full extension library validation.",
+  "target_platforms": {
+    "device": "darwin-arm64-iphoneos",
+    "simulator": "darwin-arm64-iphonesimulator"
+  },
+  "disabled_features": {
+    "ptmx": "Explicitly disabled for the standalone iOS probe; not a measurement of device filesystem availability.",
+    "ptc": "Explicitly disabled for the standalone iOS probe; not a measurement of device filesystem availability."
+  }
 }
