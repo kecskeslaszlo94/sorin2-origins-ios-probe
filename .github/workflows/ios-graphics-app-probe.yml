@@ -36,7 +36,7 @@ permissions:
 jobs:
   graphics-app:
     if: ${{ github.event.repository.private == false }}
-    runs-on: macos-15
+    runs-on: ${{ inputs.target == 'simulator' && 'macos-15' || 'macos-26-intel' }}
     timeout-minutes: 20
     env:
       TARGET: ${{ inputs.target || 'device' }}
@@ -79,13 +79,17 @@ jobs:
           printf 'repository=%s\ntarget=%s\nframework_run=%s\nframework_attempt=%s\nframework_artifact=%s\nevidence_artifact=%s\narchive_sha256=%s\n' \
             "$REPOSITORY" "$TARGET" "$FRAMEWORK_RUN" "$FRAMEWORK_ATTEMPT" "$framework" "$EVIDENCE_ARTIFACT" "$ARCHIVE_SHA256" > "$CI_EVIDENCE/REQUEST.txt"
 
-      - name: Inspect native ARM64 Apple toolchain and own source
+      - name: Inspect Apple toolchain and own source
         id: preflight
         run: |
           set -euo pipefail
           {
             test "$(uname -s)" = Darwin
-            test "$(uname -m)" = arm64
+            case "$TARGET" in
+              device) test "$(uname -m)" = x86_64 ;;
+              simulator) test "$(uname -m)" = arm64 ;;
+              *) exit 1 ;;
+            esac
             sw_vers
             uname -m
             xcode-select -p
