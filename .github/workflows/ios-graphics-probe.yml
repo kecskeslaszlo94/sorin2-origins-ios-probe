@@ -62,6 +62,12 @@ jobs:
             git -C "$checkout/depot_tools" checkout --detach FETCH_HEAD
             test "$(git -C "$checkout/depot_tools" rev-parse HEAD)" = 500126d6e351e4f0834b70f71b454ce5c3733c54
             export PATH="$checkout/depot_tools:$PATH"
+            # Updates remain disabled: bootstrap this exact pinned checkout.
+            # gclient uses vpython3 and does not initialize gn's Python wrapper.
+            "$checkout/depot_tools/ensure_bootstrap"
+            test "$(git -C "$checkout/depot_tools" rev-parse HEAD)" = 500126d6e351e4f0834b70f71b454ce5c3733c54
+            test -s "$checkout/depot_tools/python3_bin_reldir.txt"
+            "$checkout/depot_tools/python-bin/python3" --version
             git init "$checkout/angle"
             git -C "$checkout/angle" remote add origin https://chromium.googlesource.com/angle/angle.git
             git -C "$checkout/angle" fetch --depth=1 origin 686adbb2a39854ab687da009e534f6842a85f453
@@ -135,6 +141,7 @@ jobs:
             ios_port/build/*_graphics_probe/*/BUILD_RECEIPT.txt
             ios_port/build/*_graphics_probe/*/COMMANDS.sh
             ios_port/build/*_graphics_probe/*/TOOLCHAIN.txt
+            ios_port/build/*_graphics_probe/*/DEPOT_TOOLS.txt
             ios_port/build/*_graphics_probe/*/SPACE.txt
             ios_port/build/*_graphics_probe/*/args.gn
             ios_port/build/*_graphics_probe/*/*.sha256

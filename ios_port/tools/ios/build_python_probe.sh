@@ -308,7 +308,9 @@ if [ "$upstream_status" = verified ]; then
         grep -q 'Apple clang' "$evidence/logs/host-clang-version.log" || host_ready=no
     fi
     if [ "$host_ready" = yes ]; then
-        run_capture host-configure "$out/host" env CC="$host_clang" CFLAGS="-isysroot $host_sdk" LDFLAGS="-isysroot $host_sdk" \
+        # Autoconf's header/type probes use CPPFLAGS, not CFLAGS, for clang -E.
+        # Keep the same SDK visible during preprocessing and compilation.
+        run_capture host-configure "$out/host" env CC="$host_clang" CPPFLAGS="-isysroot $host_sdk" CFLAGS="-isysroot $host_sdk" LDFLAGS="-isysroot $host_sdk" \
             "$src/configure" --without-ensurepip --disable-shared
         if [ "$last_rc" -eq 0 ]; then
             run_capture host-make "$out/host" make -j2 python Parser/pgen

@@ -4,6 +4,7 @@ set -euo pipefail
 export LC_ALL=C
 ANGLE_PIN=686adbb2a39854ab687da009e534f6842a85f453
 BUILD_PIN=868caa11a252da114e621f87042cc3dacb70ef2e
+DEPOT_TOOLS_PIN=500126d6e351e4f0834b70f71b454ce5c3733c54
 usage() {
     cat <<'HELP'
 Usage: bash tools/ios/build_graphics_probe.sh simulator|device --angle-root PATH [--date YYYYMMDD]
@@ -86,6 +87,16 @@ hash_inputs() {
     shasum -a 256 "$root/tools/ios/build_graphics_probe.sh"
 }
 hash_inputs > "$out/SOURCES.before.sha256"
+# Verify the PATH-selected tools use the same initialized pinned checkout.
+# Successful gclient sync alone does not initialize gn's Python wrapper.
+depot_tools=$(cd "$(dirname "$(command -v gn)")" && pwd -P)
+[ "$(git -C "$depot_tools" rev-parse HEAD)" = "$DEPOT_TOOLS_PIN" ] || die 'PATH-selected depot_tools differs from the reviewed pin.'
+for tool in gn gclient autoninja; do
+    [ "$(command -v "$tool")" = "$depot_tools/$tool" ] || die "PATH selects a different depot_tools checkout for $tool."
+done
+[ -s "$depot_tools/python3_bin_reldir.txt" ] || die 'Run ensure_bootstrap on the PATH-selected pinned depot_tools before this build.'
+printf 'depot_tools=%s\ndepot_tools_pin=%s\n' "$depot_tools" "$DEPOT_TOOLS_PIN" > "$out/DEPOT_TOOLS.txt"
+run "$depot_tools/python-bin/python3" --version
 run gclient revinfo
 {
     sw_vers
