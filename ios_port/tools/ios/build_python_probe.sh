@@ -6,7 +6,7 @@ export GIT_TERMINAL_PROMPT=0
 
 usage() {
     cat <<'HELP'
-Usage: bash tools/ios/build_python_probe.sh --run-id NEW_IDENTIFIER
+Usage: bash tools/ios/build_python_probe.sh --run-id NEW_IDENTIFIER [--module-set core|base7]
        bash tools/ios/build_python_probe.sh --help
 
 Requires macOS, full Xcode, Apple Clang, both iOS SDKs, Git and Make.
@@ -14,11 +14,16 @@ Measures device and simulator ABIs before the reviewed CPython host/target probe
 Exit 1: a measured ABI, bootstrap, configure, library or verification failure.
 Exit 0: both static libraries verified; still NOT an iOS interpreter runtime validation.
 Applies hash-checked host and iOS configure patches. No install, signing or publishing.
+core (default): unchanged minimal target module set.
+base7: add math, _struct, binascii, _collections, itertools, _functools and zlib
+as target-only static modules after an explicit SDK zlib probe. No fallback.
 HELP
 }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
 run_id=
+module_set=core
+module_set_seen=no
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --help) usage; exit 0 ;;
@@ -26,9 +31,14 @@ while [ "$#" -gt 0 ]; do
             [ "$#" -ge 2 ] || die '--run-id requires a value.'
             [ -z "$run_id" ] || die '--run-id may be supplied only once.'
             run_id=$2; shift 2 ;;
+        --module-set)
+            [ "$#" -ge 2 ] || die '--module-set requires a value.'
+            [ "$module_set_seen" = no ] || die '--module-set may be supplied only once.'
+            module_set=$2; module_set_seen=yes; shift 2 ;;
         *) die "Unknown argument: $1" ;;
     esac
 done
+case "$module_set" in core|base7) ;; *) die 'Module set must be core or base7.' ;; esac
 case "$run_id" in ''|*[!A-Za-z0-9._-]*|.|..) die 'Supply a safe, new run identifier.' ;; esac
 [ "${#run_id}" -le 80 ] || die 'Run identifier is too long.'
 [ "$(uname -s)" = Darwin ] || die 'This diagnostic requires macOS; no build was attempted.'
@@ -96,6 +106,18 @@ simulator_clang=
 simulator_ready=no
 host_python=
 curated_logs=()
+base7_source_status=not-requested
+base7_setup_sha256=
+base7_device_status=not-requested
+base7_simulator_status=not-requested
+base7_sources=(Modules/mathmodule.c Modules/_math.c Modules/_math.h Modules/_struct.c
+               Modules/binascii.c Modules/_collectionsmodule.c Modules/itertoolsmodule.c
+               Modules/_functoolsmodule.c Modules/zlibmodule.c)
+if [ "$module_set" = base7 ]; then
+    base7_source_status=not-run
+    base7_device_status=not-run
+    base7_simulator_status=not-run
+fi
 
 # This wrapper always returns 0 so independent diagnostics can continue.
 # The actual command status is retained explicitly and examined by each caller.
@@ -118,6 +140,72 @@ run_capture() {
     curated_logs+=("logs/$step.log")
     last_rc=$command_rc
     printf '%s: exit=%s\n' "$step" "$command_rc"
+    return 0
+}
+
+set_base7_status() {
+    if [ "$platform" = iphoneos ]; then base7_device_status=$1; else base7_simulator_status=$1; fi
+}
+
+check_base7_setup() {
+    local phase=$1
+    run_capture "$platform-base7-setup-$phase" "$out/$platform" shasum -a 256 Modules/Setup.local
+    [ "$last_rc" -eq 0 ] || return 1
+    cp "$evidence/logs/$platform-base7-setup-$phase.log" "$evidence/base7/$platform-Setup.$phase.sha256"
+    run_capture "$platform-base7-setup-content-$phase" "$root" cmp "$evidence/base7/Setup.local" "$out/$platform/Modules/Setup.local"
+    [ "$last_rc" -eq 0 ] || return 1
+    if [ "$phase" != before ]; then
+        cmp -s "$evidence/base7/$platform-Setup.before.sha256" "$evidence/base7/$platform-Setup.$phase.sha256" || return 1
+    fi
+}
+
+prepare_base7_target() {
+    set_base7_status preparing
+    mkdir -p "$out/$platform/Modules"
+    [ ! -e "$out/$platform/Modules/Setup.local" ] || return 1
+    cp "$evidence/base7/Setup.local" "$out/$platform/Modules/Setup.local"
+    if ! check_base7_setup before; then set_base7_status setup-hash-failed; return 1; fi
+    set_base7_status zlib-header-failed
+    run_capture "$platform-base7-zlib-dependencies" "$out/$platform" "$clang_path" \
+        -target "$triple" -isysroot "$sdk_path" -M "$evidence/base7/zlib-probe.c"
+    [ "$last_rc" -eq 0 ] || return 1
+    run_capture "$platform-base7-zlib-macros" "$out/$platform" "$clang_path" \
+        -target "$triple" -isysroot "$sdk_path" -dM -E "$evidence/base7/zlib-probe.c"
+    [ "$last_rc" -eq 0 ] || return 1
+    run_capture "$platform-base7-zlib-header-check" "$out/host" env -u PYTHONHOME PYTHONPATH="$src/Lib" \
+        "$host_python" -B -S "$evidence/base7/check-base7.py" zlib \
+        "$evidence/logs/$platform-base7-zlib-dependencies.log" "$evidence/logs/$platform-base7-zlib-macros.log" "$sdk_path"
+    [ "$last_rc" -eq 0 ] || return 1
+    run_capture "$platform-base7-zlib-header-hash" "$root" shasum -a 256 "$sdk_path/usr/include/zlib.h"
+    [ "$last_rc" -eq 0 ] || return 1
+    set_base7_status zlib-link-failed
+    run_capture "$platform-base7-zlib-link" "$out/$platform" "$clang_path" \
+        -target "$triple" -isysroot "$sdk_path" -std=c99 \
+        -Werror=implicit-function-declaration -Werror=incompatible-function-pointer-types \
+        "$evidence/base7/zlib-probe.c" -lz -o "$out/$platform/base7-zlib-link-probe"
+    [ "$last_rc" -eq 0 ] || return 1
+    run_capture "$platform-base7-zlib-load-commands" "$root" xcrun otool -L "$out/$platform/base7-zlib-link-probe"
+    [ "$last_rc" -eq 0 ] || return 1
+    grep -Eq '/usr/lib/libz(\.[0-9]+)*\.dylib' "$evidence/logs/$platform-base7-zlib-load-commands.log" || return 1
+    set_base7_status sdk-zlib-verified-not-executed
+    return 0
+}
+
+verify_base7_archive() {
+    check_base7_setup after || { set_base7_status setup-drift; return 1; }
+    run_capture "$platform-base7-config-after" "$out/$platform" shasum -a 256 Modules/config.c
+    [ "$last_rc" -eq 0 ] || { set_base7_status config-hash-failed; return 1; }
+    cp "$evidence/logs/$platform-base7-config-after.log" "$evidence/base7/$platform-config.after.sha256"
+    cmp -s "$evidence/base7/$platform-config.before.sha256" "$evidence/base7/$platform-config.after.sha256" || { set_base7_status config-drift; return 1; }
+    cp "$out/$platform/Modules/config.c" "$evidence/base7/$platform-config.c"
+    run_capture "$platform-base7-symbols" "$root" xcrun nm -gU "$archive"
+    [ "$last_rc" -eq 0 ] || { set_base7_status symbols-unavailable; return 1; }
+    run_capture "$platform-base7-module-table" "$out/host" env -u PYTHONHOME PYTHONPATH="$src/Lib" \
+        "$host_python" -B -S "$evidence/base7/check-base7.py" registry \
+        "$evidence/base7/$platform-config.c" "$evidence/logs/$platform-base7-symbols.log" \
+        "$evidence/base7/$platform-MODULES.json"
+    [ "$last_rc" -eq 0 ] || { set_base7_status module-table-or-symbol-failed; return 1; }
+    set_base7_status base7-static-verified-not-executed
     return 0
 }
 
@@ -173,6 +261,33 @@ finalize() {
         if [ "$host_patch_status" != applied-verified ]; then overall=upstream-drift; final_rc=1; fi
     fi
 
+    if [ "$module_set" = base7 ] && [ -f "$evidence/BASE7_SOURCES.before.sha256" ]; then
+        run_capture base7-source-after "$out/upstream" shasum -a 256 "${base7_sources[@]}"
+        if [ "$last_rc" -eq 0 ]; then
+            cp "$evidence/logs/base7-source-after.log" "$evidence/BASE7_SOURCES.after.sha256"
+            if ! cmp -s "$evidence/BASE7_SOURCES.before.sha256" "$evidence/BASE7_SOURCES.after.sha256"; then
+                base7_source_status=drift; overall=base7-source-drift; final_rc=1
+            fi
+        else
+            base7_source_status=hash-failed; overall=base7-source-drift; final_rc=1
+        fi
+        (cd "$evidence" && shasum -a 256 base7/Setup.local base7/zlib-probe.c base7/check-base7.py) > "$evidence/BASE7_DEFINITIONS.after.sha256"
+        if ! cmp -s "$evidence/BASE7_DEFINITIONS.before.sha256" "$evidence/BASE7_DEFINITIONS.after.sha256"; then
+            base7_source_status=definition-drift; overall=base7-definition-drift; final_rc=1
+        fi
+        for platform in iphoneos iphonesimulator; do
+            if [ -f "$out/$platform/Modules/Setup.local" ]; then
+                cp "$out/$platform/Modules/Setup.local" "$evidence/base7/$platform-Setup.local"
+                if ! check_base7_setup final; then
+                    set_base7_status setup-drift; overall=base7-setup-drift; final_rc=1
+                fi
+            fi
+            if [ -f "$out/$platform/Modules/config.c" ]; then
+                cp "$out/$platform/Modules/config.c" "$evidence/base7/$platform-config.c"
+            fi
+        done
+    fi
+
     # Only these configure diagnostics may cross into the curated payload.
     for file in host/config.log host/pyconfig.h iphoneos/config.log iphoneos/pyconfig.h iphonesimulator/config.log iphonesimulator/pyconfig.h; do
         if [ -f "$out/$file" ] && [ ! -L "$out/$file" ]; then
@@ -187,12 +302,20 @@ finalize() {
     printf 'status=%s\nexit_code=%s\nabi_device=%s\nabi_simulator=%s\nupstream=%s\nhost=%s\ntarget_configure=%s\nhost_arm64_patch=%s\npatches_applied=%s\nios_interpreter_pass=false\n' \
         "$overall" "$final_rc" "$abi_device" "$abi_simulator" "$upstream_status" "$host_status" "$target_status" "$host_patch_status" "$patches_applied" > "$evidence/STATUS.txt"
     printf 'iphoneos=%s\niphonesimulator=%s\nios_cross_patch=%s\n' "$device_status" "$simulator_status" "$target_patch_status" >> "$evidence/STATUS.txt"
+    printf 'module_set=%s\nbase7_sources=%s\nbase7_iphoneos=%s\nbase7_iphonesimulator=%s\n' \
+        "$module_set" "$base7_source_status" "$base7_device_status" "$base7_simulator_status" >> "$evidence/STATUS.txt"
     cat > "$evidence/RECEIPT.json" <<JSON
 {
   "schema_version": 3,
   "started_utc": "$started_utc",
   "finished_utc": "$(date -u '+%Y-%m-%dT%H:%M:%SZ')",
   "run_id": "$run_id",
+  "module_set": "$module_set",
+  "base7_setup_sha256": "$base7_setup_sha256",
+  "base7_sources": "$base7_source_status",
+  "base7_iphoneos": "$base7_device_status",
+  "base7_iphonesimulator": "$base7_simulator_status",
+  "base7_link_requirement": "base7 requires selected SDK libz (-lz); no host library paths",
   "status": "$overall",
   "exit_code": $final_rc,
   "entry_exit_code": $incoming_rc,
@@ -239,6 +362,17 @@ JSON
         abi/device-predefined.txt abi/device.ll
         abi/simulator-predefined.txt abi/simulator.ll
     )
+    if [ "$module_set" = base7 ]; then
+        payload+=(BASE7_SOURCES.expected.sha256 BASE7_SOURCES.before.sha256 BASE7_SOURCES.after.sha256
+            BASE7_DEFINITIONS.before.sha256 BASE7_DEFINITIONS.after.sha256
+            base7/Setup.local base7/zlib-probe.c base7/check-base7.py)
+        for platform in iphoneos iphonesimulator; do
+            payload+=("base7/$platform-Setup.local" "base7/$platform-config.c" "base7/$platform-MODULES.json"
+                "base7/$platform-Setup.before.sha256" "base7/$platform-Setup.configured.sha256"
+                "base7/$platform-Setup.after.sha256" "base7/$platform-Setup.final.sha256"
+                "base7/$platform-config.before.sha256" "base7/$platform-config.after.sha256")
+        done
+    fi
     payload+=("${curated_logs[@]}")
     local published=()
     for file in "${payload[@]}"; do
@@ -519,6 +653,104 @@ int main(void)
     return 0;
 }
 C
+    if [ "$module_set" = base7 ]; then
+        mkdir "$evidence/base7"
+        base7_source_status=checking
+        cat > "$evidence/BASE7_SOURCES.expected.sha256" <<'HASHES'
+463a61e3fce13ed866d90b4ce4717bd89efa5006f2f4d593f30a3aea82f5736d  Modules/mathmodule.c
+c346fb7eb01890041b3888e5b53f7bedf534c8c44fe107486cdcbf7f0c582cf0  Modules/_math.c
+9d1a830f976c7d0dd064909ebaefd68ae3057a18cf42cf126cc340d19e8244ab  Modules/_math.h
+f3904cc1e5cb481518718216e28eebd082c16e870f1468472cd6af0853c027ba  Modules/_struct.c
+1e7bcc1fdb7315051443d5a57cfca44a851a9009191844043db32ce663af6380  Modules/binascii.c
+e8f0984cf260fb240dfac3766da465921ae0b895f5133375e17b16e41fe82a0c  Modules/_collectionsmodule.c
+a4c350104c8680adc5c8ce53a7dfe03a02adf145a6ccb0ed450976533231abfc  Modules/itertoolsmodule.c
+dcca38fb95c25941f3b0c85d3b66aba80ad6dc5c7d4b4cf62d9335bda790b2f3  Modules/_functoolsmodule.c
+71d4ea1d5a71e2480efe5c932a8f55b6edd06fb60c72ed8fad87f815140ce8b0  Modules/zlibmodule.c
+HASHES
+        run_capture base7-source-pin "$src" shasum -a 256 -c "$evidence/BASE7_SOURCES.expected.sha256"
+        [ "$last_rc" -eq 0 ] || die 'Pinned base7 source hash mismatch.'
+        run_capture base7-source-before "$src" shasum -a 256 "${base7_sources[@]}"
+        [ "$last_rc" -eq 0 ] || die 'Cannot hash base7 inputs.'
+        cp "$evidence/logs/base7-source-before.log" "$evidence/BASE7_SOURCES.before.sha256"
+        base7_source_status=verified
+        cat > "$evidence/base7/Setup.local" <<'SETUP'
+# Target-only base7; no host Setup modification and no dynamic modules.
+*static*
+math mathmodule.c _math.c
+_struct _struct.c
+binascii binascii.c
+_collections _collectionsmodule.c
+itertools itertoolsmodule.c
+_functools _functoolsmodule.c
+zlib zlibmodule.c -lz
+SETUP
+        base7_setup_sha256=$(shasum -a 256 "$evidence/base7/Setup.local" | awk '{print $1}')
+        cat > "$evidence/base7/zlib-probe.c" <<'ZLIB'
+/* Compiled and linked only; never executed on the host or target. */
+#include <TargetConditionals.h>
+#include <zlib.h>
+#if !TARGET_OS_IOS || TARGET_OS_MACCATALYST
+#error This is an iOS device/simulator SDK probe
+#endif
+#if !defined(ZLIB_VERSION) || !defined(ZLIB_VERNUM)
+#error The selected SDK must provide the real zlib public header
+#endif
+int (*base7_deflate_copy)(z_streamp, z_streamp) = deflateCopy;
+int (*base7_inflate_copy)(z_streamp, z_streamp) = inflateCopy;
+int main(void)
+{
+    const Bytef input[4] = {0, 1, 2, 255};
+    Bytef compressed[64], restored[4];
+    uLongf compressed_size = sizeof(compressed), restored_size = sizeof(restored);
+    int result = compress2(compressed, &compressed_size, input, sizeof(input), Z_DEFAULT_COMPRESSION);
+    if (result != Z_OK) return result;
+    result = uncompress(restored, &restored_size, compressed, compressed_size);
+    return result || zlibVersion() == 0 || base7_deflate_copy == 0 || base7_inflate_copy == 0 ||
+        crc32(0, input, sizeof(input)) == adler32(0, input, sizeof(input));
+}
+ZLIB
+        cat > "$evidence/base7/check-base7.py" <<'CHECK'
+from __future__ import print_function
+# The unchanged minimal host has no _struct; json.decoder imports struct.
+import os, re, sys
+mode = sys.argv[1]
+if mode == 'zlib':
+    dependencies = open(sys.argv[2]).read().replace('\\\n', '')
+    macros = open(sys.argv[3]).read()
+    header = os.path.join(sys.argv[4], 'usr', 'include', 'zlib.h')
+    assert header in dependencies and os.path.isfile(header), 'zlib.h is not from the selected SDK'
+    for macro in ('ZLIB_VERSION', 'ZLIB_VERNUM', '__APPLE__'):
+        assert re.search(r'^#define\s+' + macro + r'\s+', macros, re.M), macro
+    assert re.search(r'^#define\s+(__arm64__|__aarch64__)\s+', macros, re.M), 'not ARM64'
+    print('SDK zlib header/macros verified: ' + header)
+elif mode == 'registry':
+    text = open(sys.argv[2]).read()
+    symbols = open(sys.argv[3]).read()
+    rows = re.findall(r'\{\s*"([^"]+)"\s*,\s*([A-Za-z_][A-Za-z0-9_]*|0)\s*\}', text)
+    baseline = set('thread signal posix errno pwd _sre _codecs _weakref zipimport _symtable xxsubtype marshal imp _ast __main__ __builtin__ sys exceptions gc _warnings'.split())
+    additions = {'math':'initmath', '_struct':'init_struct', 'binascii':'initbinascii',
+                 '_collections':'init_collections', 'itertools':'inititertools',
+                 '_functools':'init_functools', 'zlib':'initzlib'}
+    names = [name for name, function in rows]
+    assert len(names) == 27 and set(names) == baseline.union(additions), 'expected exactly baseline20 + base7'
+    mapping = dict(rows)
+    for name, function in additions.items():
+        assert mapping[name] == function, 'wrong init function: ' + name
+        assert re.search(r'^\s*[0-9a-fA-F]+\s+T\s+_' + function + r'\s*$', symbols, re.M), 'missing defined init: ' + function
+    with open(sys.argv[4], 'w') as output:
+        # Every emitted name is already constrained to the fixed allowlist.
+        modules = ', '.join('"' + name + '"' for name in sorted(names))
+        inits = ', '.join('"_' + name + '"' for name in sorted(additions.values()))
+        output.write('{\n  "module_set": "base7", "module_count": 27,\n')
+        output.write('  "modules": [' + modules + '],\n')
+        output.write('  "required_defined_init_symbols": [' + inits + '],\n')
+        output.write('  "runtime_verified": false\n}\n')
+    print('Exactly baseline20 + base7 names and seven defined archive init symbols: PASS')
+else:
+    raise SystemExit('Unknown base7 check mode')
+CHECK
+        (cd "$evidence" && shasum -a 256 base7/Setup.local base7/zlib-probe.c base7/check-base7.py) > "$evidence/BASE7_DEFINITIONS.before.sha256"
+    fi
     for platform in iphoneos iphonesimulator; do
         if [ "$platform" = iphoneos ]; then
             sdk_path=$device_sdk; clang_path=$device_clang; ready=$device_ready
@@ -529,6 +761,11 @@ C
         fi
         this_status=toolchain-unavailable
         if [ "$ready" = yes ]; then
+            if [ "$module_set" = base7 ] && ! prepare_base7_target; then
+                this_status=base7-prerequisite-failed
+                if [ "$platform" = iphoneos ]; then device_status=$this_status; else simulator_status=$this_status; fi
+                continue
+            fi
             run_capture "$platform-ar-path" "$root" xcrun --sdk "$platform" --find ar
             target_ar=$(cat "$evidence/logs/$platform-ar-path.log")
             [ "$last_rc" -eq 0 ] && [ -x "$target_ar" ] || die 'Target ar unavailable.'
@@ -547,6 +784,22 @@ C
                 ac_cv_file__dev_ptmx=no ac_cv_file__dev_ptc=no
             this_status=configure-failed
             if [ "$last_rc" -eq 0 ]; then
+                if [ "$module_set" = base7 ] && ! check_base7_setup configured; then
+                    set_base7_status configure-overwrote-setup
+                    this_status=base7-setup-drift
+                    if [ "$platform" = iphoneos ]; then device_status=$this_status; else simulator_status=$this_status; fi
+                    continue
+                fi
+                if [ "$module_set" = base7 ]; then
+                    run_capture "$platform-base7-config-before" "$out/$platform" shasum -a 256 Modules/config.c
+                    if [ "$last_rc" -ne 0 ]; then
+                        set_base7_status config-hash-failed
+                        this_status=base7-config-hash-failed
+                        if [ "$platform" = iphoneos ]; then device_status=$this_status; else simulator_status=$this_status; fi
+                        continue
+                    fi
+                    cp "$evidence/logs/$platform-base7-config-before.log" "$evidence/base7/$platform-config.before.sha256"
+                fi
                 run_capture "$platform-build-interpreter" "$out/$platform" env EXPECT_PYTHON_PLATFORM="darwin-arm64-$platform" \
                     make -s --no-print-directory -f Makefile -f "$evidence/build-interpreter.mk" ios-probe-build-interpreter
                 this_status=build-interpreter-failed
@@ -578,8 +831,12 @@ C
                                 "$host_python" -B -S -c 'import re,sys; text=open(sys.argv[1]).read(); members=[x for x in open(sys.argv[2]).read().splitlines() if x and not x.startswith("__.SYMDEF")]; blocks=re.findall(r"cmd LC_BUILD_VERSION\s+(.*?)(?=Load command|\Z)",text,re.S); assert len(blocks)==len(members)>0,(len(blocks),len(members)); assert not re.search(r"cmd LC_VERSION_MIN_",text); expected=int(sys.argv[3]); assert all(re.search(r"platform\s+%s\s"%expected,b) and re.search(r"minos\s+15\.0(?:\.0)?\s",b) for b in blocks); print("arm64-static-platform-ok: %d members"%len(members))' \
                                 "$evidence/logs/$platform-archive-load-commands.log" "$evidence/logs/$platform-archive-members.log" "$expected_platform_number"
                             [ "$last_rc" -eq 0 ] || die 'Archive platform/minimum-OS mismatch.'
-                            cp "$archive" "$evidence/libraries/$platform-libpython2.7.a"
-                            this_status=static-library-verified-not-executed
+                            if [ "$module_set" = core ] || verify_base7_archive; then
+                                cp "$archive" "$evidence/libraries/$platform-libpython2.7.a"
+                                this_status=static-library-verified-not-executed
+                            else
+                                this_status=base7-module-verification-failed
+                            fi
                         fi
                     fi
                 fi

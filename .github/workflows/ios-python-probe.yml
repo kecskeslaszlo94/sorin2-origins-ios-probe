@@ -2,6 +2,15 @@ name: Upstream CPython 2.7.18 Apple diagnostic
 
 on:
   workflow_dispatch:
+    inputs:
+      module_set:
+        description: Static target module set (core keeps the existing baseline)
+        required: true
+        default: core
+        type: choice
+        options:
+          - core
+          - base7
 
 permissions:
   contents: read
@@ -11,6 +20,8 @@ jobs:
     if: ${{ github.event.repository.private == false }}
     runs-on: macos-15
     timeout-minutes: 20
+    env:
+      MODULE_SET: ${{ inputs.module_set || 'core' }}
     defaults:
       run:
         working-directory: ios_port
@@ -27,7 +38,7 @@ jobs:
         id: diagnostic
         run: |
           set -euo pipefail
-          bash tools/ios/build_python_probe.sh --run-id "ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          bash tools/ios/build_python_probe.sh --run-id "ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" --module-set "$MODULE_SET"
 
       - name: Verify curated evidence hashes and summarize the actual result
         if: ${{ always() && !cancelled() && steps.checkout.outcome == 'success' }}
