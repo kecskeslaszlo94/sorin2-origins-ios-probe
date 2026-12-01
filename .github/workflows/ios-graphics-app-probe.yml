@@ -36,7 +36,7 @@ permissions:
 jobs:
   graphics-app:
     if: ${{ github.event.repository.private == false }}
-    runs-on: ${{ inputs.target == 'simulator' && 'macos-15' || 'macos-26-intel' }}
+    runs-on: macos-26-intel
     timeout-minutes: 20
     env:
       TARGET: ${{ inputs.target || 'device' }}
@@ -87,7 +87,7 @@ jobs:
             test "$(uname -s)" = Darwin
             case "$TARGET" in
               device) test "$(uname -m)" = x86_64 ;;
-              simulator) test "$(uname -m)" = arm64 ;;
+              simulator) test "$(uname -m)" = x86_64 ;;
               *) exit 1 ;;
             esac
             sw_vers

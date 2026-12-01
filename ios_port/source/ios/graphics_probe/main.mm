@@ -158,8 +158,10 @@
     NSString *error = _renderer.error.empty() ? @"" :
         [NSString stringWithFormat:@"\nHIBA: %s", _renderer.error.c_str()];
     self.status.text = [NSString stringWithFormat:
-        @"Állapot: %@%@\nBeküldött képek: %lu · pixel-PASS: %lu\nHáttérből visszatérés: %lu · új pixel-PASS: %lu\nFelület: %d × %d\nGL_RENDERER: %s\nGL_VERSION: %s",
+        @"Állapot: %@%@\nBeküldött képek: %lu · pixel-PASS: %lu\nD24S8-PASS: %lu · EGL: %d/%d · GL: %d/%d bit\nHáttérből visszatérés: %lu · új pixel+D24S8-PASS: %lu\nFelület: %d × %d\nGL_RENDERER: %s\nGL_VERSION: %s",
         self.lifecycle ?: @"Indulás", error, _renderer.frames, _renderer.checks,
+        _renderer.depthStencilChecks, _renderer.configDepthBits, _renderer.configStencilBits,
+        _renderer.depthBits, _renderer.stencilBits,
         (unsigned long)self.resumes, (unsigned long)self.verifiedResumes,
         _renderer.width, _renderer.height, _renderer.renderer.c_str(), _renderer.version.c_str()];
 }

@@ -689,6 +689,66 @@
       "path": "Lib/warnings.py",
       "sha256": "4247b01167c3ec00d7ce13e9fa3dce833f20f6d7aad5743849bdd27e54c29bf5",
       "bytes": 14823
+    },
+    {
+      "path": "Lib/json/__init__.py",
+      "sha256": "18d9cde951da7aa69eb05f4251a6aa56d61e23c41b5507298753fbc86e9762a6",
+      "bytes": 14721
+    },
+    {
+      "path": "Lib/json/decoder.py",
+      "sha256": "c9348da34b84d7c349a2ce270d56b638fe0c321f166372f50202fcf5474787f1",
+      "bytes": 13698
+    },
+    {
+      "path": "Lib/json/encoder.py",
+      "sha256": "c6c05152b92f9d8ecf1d6d8b937a8cc6ee202015ba48d569e77f51dc36d58126",
+      "bytes": 16399
+    },
+    {
+      "path": "Lib/json/scanner.py",
+      "sha256": "e581b57721541d107525339494d9ad32504037008e64cd2dd1140ee75a0b7a42",
+      "bytes": 2297
+    },
+    {
+      "path": "Lib/re.py",
+      "sha256": "3a2721ffc6ba6515db867dd7adbeb50a373171824701d6a1f2a32d519a4a6516",
+      "bytes": 13423
+    },
+    {
+      "path": "Lib/sre_compile.py",
+      "sha256": "6e05b5c47a7d4602d2f55596f462ac016642aeb1387ffacd1bb15c240893947f",
+      "bytes": 19823
+    },
+    {
+      "path": "Lib/sre_parse.py",
+      "sha256": "75ab6ba9fc9e1204469af4b00e991f9ac05e37796e4680c005f7c8bd2acd3e6b",
+      "bytes": 30700
+    },
+    {
+      "path": "Lib/sre_constants.py",
+      "sha256": "7eb5cdf01d57efed51b1928b9d89e24c09614b0908cd4ab2ed8952921c6078de",
+      "bytes": 7197
+    },
+    {
+      "path": "Lib/string.py",
+      "sha256": "4d84fa1f9acbf6d975c99a0c21a2614a9b776756430339a6998093a2027fe499",
+      "bytes": 21548
+    },
+    {
+      "path": "Lib/traceback.py",
+      "sha256": "44fa6498b9e8f4aa8821d836095c0eb5d7858cc2aa8ff9ad5a60905fb304e931",
+      "bytes": 11285
+    },
+    {
+      "path": "Lib/copy.py",
+      "sha256": "721cf015de568d090011579dff169746b18278950e044d8979adc6e048de715a",
+      "bytes": 11533
+    },
+    {
+      "path": "Lib/weakref.py",
+      "sha256": "6c90f2a5244023569c841d47eb660b1d43136a78e33f5839d410b5acf7e589a0",
+      "bytes": 14830
     }
   ],
   "game_boot_native": [

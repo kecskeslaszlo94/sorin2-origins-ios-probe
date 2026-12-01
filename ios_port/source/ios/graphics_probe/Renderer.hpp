@@ -16,6 +16,9 @@ public:
     std::string version;
     unsigned long frames = 0;
     unsigned long checks = 0;
+    unsigned long depthStencilChecks = 0;
+    int configDepthBits = 0, configStencilBits = 0;
+    int depthBits = 0, stencilBits = 0;
     int width = 0;
     int height = 0;
     bool ready() const { return context_ != EGL_NO_CONTEXT; }
@@ -41,12 +44,23 @@ public:
         const EGLint configAttributes[] = {
             EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
             EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
-            EGL_DEPTH_SIZE, 0, EGL_STENCIL_SIZE, 0, EGL_SAMPLE_BUFFERS, 0, EGL_NONE
+            EGL_DEPTH_SIZE, 24, EGL_STENCIL_SIZE, 8, EGL_SAMPLE_BUFFERS, 0, EGL_NONE
         };
         EGLConfig config = nullptr;
         EGLint count = 0;
         if (!eglChooseConfig(display_, configAttributes, &config, 1, &count) || count != 1)
-            return failEGL("eglChooseConfig / ES3 RGBA8");
+            return failEGL("eglChooseConfig / ES3 RGBA8 D24S8");
+        EGLint depth = 0, stencil = 0, samples = 0;
+        if (!eglGetConfigAttrib(display_, config, EGL_DEPTH_SIZE, &depth) ||
+            !eglGetConfigAttrib(display_, config, EGL_STENCIL_SIZE, &stencil) ||
+            !eglGetConfigAttrib(display_, config, EGL_SAMPLE_BUFFERS, &samples))
+            return failEGL("eglGetConfigAttrib / D24S8");
+        configDepthBits = depth;
+        configStencilBits = stencil;
+        if (depth != 24 || stencil != 8 || samples != 0) {
+            error = "A kiválasztott EGL-config nem mintavételezés nélküli D24S8.";
+            return false;
+        }
         const EGLint contextAttributes[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
         context_ = eglCreateContext(display_, config, EGL_NO_CONTEXT, contextAttributes);
         if (context_ == EGL_NO_CONTEXT) return failEGL("eglCreateContext / ES3");
@@ -69,13 +83,15 @@ public:
             "#version 300 es\n"
             "layout(location=0) in vec2 position;\n"
             "layout(location=1) in vec2 texcoord;\n"
+            "uniform float probeDepth;\n"
             "out vec2 uv;\n"
-            "void main(){ uv=texcoord; gl_Position=vec4(position,0.0,1.0); }\n";
+            "void main(){ uv=texcoord; gl_Position=vec4(position,probeDepth,1.0); }\n";
         const char *fragmentSource =
             "#version 300 es\n"
             "precision highp float;\n"
             "in vec2 uv; uniform sampler2D image; out vec4 color;\n"
-            "void main(){ color=texture(image,uv); }\n";
+            "uniform bool probeSolid; uniform vec4 probeColor;\n"
+            "void main(){ color=probeSolid ? probeColor : texture(image,uv); }\n";
         GLuint vertex = compile(GL_VERTEX_SHADER, vertexSource);
         if (!vertex) return false;
         GLuint fragment = compile(GL_FRAGMENT_SHADER, fragmentSource);
@@ -125,9 +141,19 @@ public:
         GLint sampler = glGetUniformLocation(program_, "image");
         if (sampler < 0) { error = "A textúra uniform nem található."; return false; }
         glUniform1i(sampler, 0);
+        depthUniform_ = glGetUniformLocation(program_, "probeDepth");
+        solidUniform_ = glGetUniformLocation(program_, "probeSolid");
+        colorUniform_ = glGetUniformLocation(program_, "probeColor");
+        if (depthUniform_ < 0 || solidUniform_ < 0 || colorUniform_ < 0) {
+            error = "A depth/stencil próba uniformjai hiányoznak.";
+            return false;
+        }
+        glUniform1f(depthUniform_, 0.0f);
+        glUniform1i(solidUniform_, GL_FALSE);
         glDisable(GL_DITHER);
         glDisable(GL_BLEND);
         glDisable(GL_DEPTH_TEST);
+        glDisable(GL_STENCIL_TEST);
         glPixelStorei(GL_PACK_ALIGNMENT, 1);
         checkPending_ = true;
         return checkGL("ES3 erőforrások");
@@ -172,7 +198,14 @@ public:
                     }
                 }
             }
+            if (!checkDepthStencil()) return false;
+            // Restore the visible texture before swapping the tested default buffer.
+            glClearColor(0.06f, 0.08f, 0.12f, 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
+            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+            if (!checkGL("Textúra visszaállítása D24S8 után")) return false;
             ++checks;
+            ++depthStencilChecks;
             checkPending_ = false;
         }
         if (!eglSwapBuffers(display_, surface_)) return failEGL("eglSwapBuffers");
@@ -201,6 +234,7 @@ public:
         surface_ = EGL_NO_SURFACE;
         context_ = EGL_NO_CONTEXT;
         program_ = vao_ = vbo_ = texture_ = 0;
+        depthUniform_ = solidUniform_ = colorUniform_ = -1;
         width = height = 0;
     }
 
@@ -209,7 +243,119 @@ private:
     EGLContext context_ = EGL_NO_CONTEXT;
     EGLSurface surface_ = EGL_NO_SURFACE;
     GLuint program_ = 0, vao_ = 0, vbo_ = 0, texture_ = 0;
+    GLint depthUniform_ = -1, solidUniform_ = -1, colorUniform_ = -1;
     bool checkPending_ = true;
+    bool checkDepthStencil() {
+        // ES 3.0 4.1.4/4.1.5: absent buffers always pass. Query the actual
+        // default attachments and also prove rejected fragments by RGBA.
+        GLint drawBuffer = -1, readBuffer = -1, depthType = 0, stencilType = 0;
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &drawBuffer);
+        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &readBuffer);
+        if (!checkGL("D24S8 framebuffer-kötés")) return false;
+        if (drawBuffer != 0 || readBuffer != 0 ||
+            glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            error = "A D24S8-próba teljes alap-framebuffert igényel.";
+            return false;
+        }
+        glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_DEPTH,
+            GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &depthType);
+        glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_STENCIL,
+            GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &stencilType);
+        if (!checkGL("D24S8 attachment jelenlét")) return false;
+        if (depthType != GL_FRAMEBUFFER_DEFAULT || stencilType != GL_FRAMEBUFFER_DEFAULT) {
+            error = "Hiányzó depth vagy stencil alap-attachment.";
+            return false;
+        }
+        GLint depthSize = 0, stencilSize = 0;
+        glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_DEPTH,
+            GL_FRAMEBUFFER_ATTACHMENT_DEPTH_SIZE, &depthSize);
+        glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_STENCIL,
+            GL_FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE, &stencilSize);
+        glGetIntegerv(GL_DEPTH_BITS, &depthBits);
+        glGetIntegerv(GL_STENCIL_BITS, &stencilBits);
+        if (!checkGL("D24S8 attachment bitméret")) return false;
+        if (depthBits != 24 || stencilBits != 8 || depthSize != 24 || stencilSize != 8) {
+            error = "Az aktív GL-attachment nem D24S8.";
+            return false;
+        }
+        // Renderer-owned state is restored on every path below.
+        glUseProgram(program_);
+        glBindVertexArray(vao_);
+        glUniform1i(solidUniform_, GL_TRUE);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glDisable(GL_SCISSOR_TEST);
+        glDisable(GL_BLEND);
+        glDepthRangef(0.0f, 1.0f);
+        glDepthMask(GL_TRUE);
+        glClearDepthf(1.0f);
+        glStencilMask(0xff);
+        glClearStencil(0);
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+        const bool passed = [this]() {
+            glDisable(GL_STENCIL_TEST);
+            glEnable(GL_DEPTH_TEST);
+            glDepthFunc(GL_LESS);
+            solidQuad(0.0f, 0, 1, 0); // window z=.5, written over cleared 1
+            if (!expectCenter("depth közelebbi átengedés", 0, 255, 0)) return false;
+            solidQuad(0.5f, 1, 0, 0); // .75 must be rejected against .5
+            if (!expectCenter("depth távolabbi elutasítás", 0, 255, 0)) return false;
+            solidQuad(-0.5f, 0, 0, 1); // .25 must now replace .5
+            if (!expectCenter("depth új közelebbi átengedés", 0, 0, 255)) return false;
+            glDisable(GL_DEPTH_TEST);
+            glClear(GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+            glEnable(GL_STENCIL_TEST);
+            glStencilMask(0xff);
+            glStencilFunc(GL_ALWAYS, 0x5a, 0xff);
+            glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+            glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+            solidQuad(0.0f, 0, 0, 0); // rasterize the stencil reference
+            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+            glStencilMask(0);
+            glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+            glStencilFunc(GL_EQUAL, 0x5a, 0xff);
+            solidQuad(0.0f, 1, 1, 0);
+            if (!expectCenter("stencil egyező átengedés", 255, 255, 0)) return false;
+            glStencilFunc(GL_EQUAL, 0xa5, 0xff);
+            solidQuad(0.0f, 1, 0, 0);
+            return expectCenter("stencil eltérő elutasítás", 255, 255, 0);
+        }();
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_STENCIL_TEST);
+        glDepthFunc(GL_LESS);
+        glDepthMask(GL_TRUE);
+        glStencilMask(0xff);
+        glStencilFunc(GL_ALWAYS, 0, 0xff);
+        glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glUniform1f(depthUniform_, 0.0f);
+        glUniform1i(solidUniform_, GL_FALSE);
+        glClearColor(0.06f, 0.08f, 0.12f, 1.0f);
+        const bool restored = checkGL("D24S8 állapot-visszaállítás");
+        return passed && restored;
+    }
+    void solidQuad(GLfloat depth, GLfloat red, GLfloat green, GLfloat blue) {
+        glUniform1f(depthUniform_, depth);
+        glUniform4f(colorUniform_, red, green, blue, 1.0f);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    }
+    bool expectCenter(const char *label, int red, int green, int blue) {
+        GLubyte actual[4] = {};
+        glReadPixels(width / 2, height / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, actual);
+        if (!checkGL(label)) return false;
+        const int expected[4] = {red, green, blue, 255};
+        for (int c = 0; c < 4; ++c) {
+            const int delta = int(actual[c]) - expected[c];
+            if (delta < -8 || delta > 8) {
+                char text[256];
+                std::snprintf(text, sizeof(text), "%s: RGBA=%u,%u,%u,%u", label,
+                    actual[0], actual[1], actual[2], actual[3]);
+                error = text;
+                return false;
+            }
+        }
+        return true;
+    }
     static bool hasExtension(const char *list, const char *name) {
         if (!list) return false;
         const std::string padded = std::string(" ") + list + " ";

@@ -61,6 +61,62 @@ if module_set == 'game_boot':
     import io
     import tempfile
     import os
+    import json
+    import re
+    import copy
+    import weakref
+    import string
+    import traceback
+    # These are pure-Python wrappers; the existing 34-module library stays fixed.
+    assert '_json' not in sys.builtin_module_names and '_json' not in sys.modules
+    document = {'text': text, 'values': [0, 1.25, True, None]}
+    json_ascii = json.dumps(document, ensure_ascii=True, sort_keys=True)
+    assert all(ord(character) < 128 for character in json_ascii)
+    assert json.loads(json_ascii) == document
+    json_utf8 = json.dumps(document, ensure_ascii=False).encode('utf-8')
+    assert json.loads(json_utf8) == document
+    def unique_json_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError('duplicate JSON key')
+            result[key] = value
+        return result
+    assert json.loads('{"key": 42}', object_pairs_hook=unique_json_object) == {'key': 42}
+    try:
+        json.loads('{"key": 1, "key": 2}', object_pairs_hook=unique_json_object)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('duplicate JSON key accepted')
+    assert re.match(r'\A[0-9a-f]{64}\Z', 'a' * 64)
+    assert not re.match(r'\A[0-9a-f]{64}\Z', 'A' * 64)
+    assert re.sub(r'([a-z]+)-([0-9]+)', r'\2:\1', 'item-42') == '42:item'
+    assert re.search(re.escape(text), text)
+    original = {'nested': [1, 2]}
+    shallow = copy.copy(original)
+    deep = copy.deepcopy(original)
+    assert shallow is not original and shallow['nested'] is original['nested']
+    assert deep == original and deep['nested'] is not original['nested']
+    class WeakTarget(object):
+        pass
+    target = WeakTarget()
+    reference = weakref.ref(target)
+    assert reference() is target
+    del target
+    assert reference() is None
+    assert string.Template('$name/${count}').substitute(name='item', count=2) == 'item/2'
+    try:
+        raise ValueError('traceback-probe')
+    except ValueError:
+        formatted_traceback = traceback.format_exc()
+    assert 'ValueError: traceback-probe' in formatted_traceback
+    for name in ('json', 'json.decoder', 'json.encoder', 'json.scanner',
+                 're', 'sre_compile', 'sre_parse', 'sre_constants',
+                 'copy', 'weakref', 'string', 'traceback'):
+        assert name in sys.modules and getattr(sys.modules[name], '__file__', None)
+    for name in ('_sre', '_struct', '_weakref', 'sys', 'exceptions'):
+        assert name in sys.builtin_module_names
     for name in ('time', '_random', '_md5', '_sha', '_sha256', '_sha512', '_io'):
         assert name in sys.builtin_module_names
     assert '_hashlib' not in sys.modules
