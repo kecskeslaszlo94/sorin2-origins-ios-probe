@@ -362,7 +362,7 @@ try:
             raise RuntimeError('Verified Python app evidence required for this mode')
         stdlib=meta['stdlib']+(meta['game_boot_stdlib'] if module_set=='game_boot' else [])
         expected_stdlib=current_meta['stdlib']+(current_meta['game_boot_stdlib'] if module_set=='game_boot' else [])
-        if stdlib!=expected_stdlib or len(stdlib)!=(38 if module_set=='game_boot' else 7):
+        if stdlib!=expected_stdlib or len(stdlib)!=(40 if module_set=='game_boot' else 7):
             raise RuntimeError('Python stdlib closure differs from the approved exact pins')
         for entry in stdlib:
             rel = pathlib.PurePosixPath(entry['path']).relative_to('Lib')

@@ -82,6 +82,34 @@
     "ptmx": "Explicitly disabled for the standalone iOS probe; not a measurement of device filesystem availability.",
     "ptc": "Explicitly disabled for the standalone iOS probe; not a measurement of device filesystem availability."
   },
+  "game_boot_native_delta": {
+    "module_set": "game_boot",
+    "baseline_module_count": 34,
+    "module_count": 36,
+    "additional_modules": [
+      {
+        "name": "operator",
+        "init": "initoperator",
+        "path": "Modules/operator.c",
+        "sha256": "16feb8bf9a8b7bcc5150a0567a88f778eecf448bd69127325d45f6fd55e4df00",
+        "git_blob_sha1": "7ddd123f405f7be45e87a0642129b1bcad026590",
+        "bytes": 31081
+      },
+      {
+        "name": "datetime",
+        "init": "initdatetime",
+        "path": "Modules/datetimemodule.c",
+        "sha256": "1e134c60794934c2ec15859fbc0d4c3d2d166a45f5f8fe655b0ae386e5cf1292",
+        "git_blob_sha1": "29492de5167c6218952bf89baecbb422550240e3",
+        "bytes": 171326
+      }
+    ],
+    "existing_header_dependencies": [
+      "Include/timefuncs.h",
+      "Include/datetime.h"
+    ],
+    "scope": "operator and datetime only; core/base7 unchanged; no _locale, wrapper or runtime claim"
+  },
   "ios_entropy": {
     "api": "arc4random_buf",
     "header": "stdlib.h",

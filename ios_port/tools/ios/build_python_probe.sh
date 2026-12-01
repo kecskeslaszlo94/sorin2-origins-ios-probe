@@ -20,8 +20,8 @@ Applies hash-checked host and iOS configure patches. No install, signing or publ
 core (default): unchanged minimal target module set.
 base7: add math, _struct, binascii, _collections, itertools, _functools and zlib
 as target-only static modules after an explicit SDK zlib probe. No fallback.
-game_boot: base7 plus time, _random, four builtin hashes and complete _io
-(34 library names). No Python wrapper, boot or runtime validation.
+game_boot: base7 plus time, _random, four builtin hashes, complete _io,
+operator and datetime (36 library names). No Python wrapper, boot or runtime validation.
 HELP
 }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -167,7 +167,8 @@ if [ "$module_set" = game_boot ]; then
     base7_sources+=(Modules/timemodule.c Modules/_randommodule.c Modules/md5module.c
         Modules/md5.c Modules/md5.h Modules/shamodule.c Modules/sha256module.c Modules/sha512module.c
         Modules/_io/_iomodule.c Modules/_io/bufferedio.c Modules/_io/bytesio.c Modules/_io/fileio.c
-        Modules/_io/iobase.c Modules/_io/stringio.c Modules/_io/textio.c Modules/_io/_iomodule.h)
+        Modules/_io/iobase.c Modules/_io/stringio.c Modules/_io/textio.c Modules/_io/_iomodule.h
+        Modules/operator.c Modules/datetimemodule.c)
 fi
 if [ "$module_set" != core ]; then
     base7_source_status=not-run
@@ -441,7 +442,7 @@ finalize() {
     local game_boot_source=not-requested game_boot_device=not-requested game_boot_simulator=not-requested game_boot_scope=not-requested game_boot_setup_sha256=
     if [ "$module_set" = game_boot ]; then
         game_boot_source=$base7_source_status; game_boot_device=$base7_device_status; game_boot_simulator=$base7_simulator_status
-        game_boot_scope='34 library modules; no wrappers, boot or runtime verification'
+        game_boot_scope='36 library modules; no wrappers, boot or runtime verification'
         game_boot_setup_sha256=$base7_setup_sha256
         printf 'game_boot_sources=%s\ngame_boot_iphoneos=%s\ngame_boot_iphonesimulator=%s\n' \
             "$game_boot_source" "$game_boot_device" "$game_boot_simulator" >> "$evidence/STATUS.txt"
@@ -929,6 +930,8 @@ a7a5f8422ddb2582d6113fb198fb088d18c8e74bb8d45cf14350260f22b85e3c  Modules/_io/io
 6ea5042dfc362a040d6d15a2d8e37c3ef53fbe614006380d3ba6715bdf089502  Modules/_io/stringio.c
 1fc0cc4ef29d9e53b3771c2967000871ae634ca06fed79d686fbf191683b3d20  Modules/_io/textio.c
 f113eda6d17174e5273c7f2a687ae7e47d7cb3cb7d69b5ced71eedd7906969cf  Modules/_io/_iomodule.h
+16feb8bf9a8b7bcc5150a0567a88f778eecf448bd69127325d45f6fd55e4df00  Modules/operator.c
+1e134c60794934c2ec15859fbc0d4c3d2d166a45f5f8fe655b0ae386e5cf1292  Modules/datetimemodule.c
 GAME_HASHES
         fi
         run_capture base7-source-pin "$src" shasum -a 256 -c "$evidence/${module_prefix}_SOURCES.expected.sha256"
@@ -958,6 +961,8 @@ _sha shamodule.c
 _sha256 sha256module.c
 _sha512 sha512module.c
 _io _io/_iomodule.c _io/bufferedio.c _io/bytesio.c _io/fileio.c _io/iobase.c _io/stringio.c _io/textio.c
+operator operator.c
+datetime datetimemodule.c
 GAME_SETUP
         fi
         base7_setup_sha256=$(shasum -a 256 "$evidence/${module_dir}/Setup.local" | awk '{print $1}')
@@ -1118,28 +1123,29 @@ elif mode == 'registry':
                  '_functools':'init_functools', 'zlib':'initzlib'}
     additions.update({'time':'inittime', '_random':'init_random', '_md5':'init_md5',
                       '_sha':'init_sha', '_sha256':'init_sha256', '_sha512':'init_sha512',
-                      '_io':'init_io'})
+                      '_io':'init_io', 'operator':'initoperator', 'datetime':'initdatetime'})
     names = [name for name, function in rows]
-    assert len(names) == 34 and set(names) == baseline.union(additions), 'expected exactly core20 + base7 + game_boot'
+    assert len(names) == 36 and set(names) == baseline.union(additions), 'expected exactly core20 + base7 + game_boot36'
     mapping = dict(rows)
     for name, function in additions.items():
         assert mapping[name] == function, 'wrong init function: ' + name
         assert re.search(r'^\s*[0-9a-fA-F]+\s+T\s+_' + function + r'\s*$', symbols, re.M), 'missing defined init: ' + function
+    assert re.search(r'^\s*[0-9a-fA-F]+\s+T\s+__PyTime_DoubleToTimet\s*$', symbols, re.M), 'missing datetime time helper'
     members = open(sys.argv[5]).read().splitlines()
     required_objects = ('timemodule.o', '_randommodule.o', 'md5module.o', 'md5.o',
                         'shamodule.o', 'sha256module.o', 'sha512module.o', '_iomodule.o',
-                        'bufferedio.o', 'bytesio.o', 'fileio.o', 'iobase.o', 'stringio.o', 'textio.o')
+                        'bufferedio.o', 'bytesio.o', 'fileio.o', 'iobase.o', 'stringio.o', 'textio.o', 'operator.o', 'datetimemodule.o')
     for member in required_objects:
         assert members.count(member) == 1, 'missing/duplicate object: ' + member
     with open(sys.argv[4], 'w') as output:
         # Every emitted name is already constrained to the fixed allowlist.
         modules = ', '.join('"' + name + '"' for name in sorted(names))
         inits = ', '.join('"_' + name + '"' for name in sorted(additions.values()))
-        output.write('{\n  "module_set": "game_boot", "module_count": 34,\n')
+        output.write('{\n  "module_set": "game_boot", "module_count": 36,\n')
         output.write('  "modules": [' + modules + '],\n')
         output.write('  "required_defined_init_symbols": [' + inits + '],\n')
         output.write('  "runtime_verified": false\n}\n')
-    print('Exactly 34 names, 14 addon init definitions and all 14 game_boot objects: PASS')
+    print('Exactly 36 names, 16 addon init definitions and all 16 game_boot objects: PASS')
 else:
     raise SystemExit('Unknown game_boot check mode')
 GAME_CHECK

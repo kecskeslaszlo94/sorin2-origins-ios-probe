@@ -222,6 +222,10 @@ PythonProbeResult RunPythonProbe(const std::string &home, const std::string &pro
         PyErr_SetString(PyExc_AssertionError, "All game_boot wrapper and sandbox checks are required");
         ok = false;
     }
+    if (ok && PyDict_GetItemString(summary, "gameplay_passed") != Py_True) {
+        PyErr_SetString(PyExc_AssertionError, "operator/datetime and real C-locale fallback checks are required");
+        ok = false;
+    }
 #endif
     if (ok) {
         result.details = "CPython 2.7.18: init + sys/codecs/encodings + C++ hívás + Unicode körút PASS.\n";
@@ -229,7 +233,7 @@ PythonProbeResult RunPythonProbe(const std::string &home, const std::string &pro
         result.details += "Hét natív modul közvetlen API-ellenőrzése PASS.\n";
 #endif
 #if ORIGINS_PYTHON_GAME_BOOT
-        result.details += "Hash/idő/random/io/sandbox-temp próba PASS.\n";
+        result.details += "Hash/idő/random/io/sandbox-temp és operator/datetime/C-locale próba PASS.\n";
 #endif
         result.details += Text(summary);
     } else result.details = "Python-hiba:\n" + FetchException();

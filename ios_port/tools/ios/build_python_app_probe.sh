@@ -17,7 +17,7 @@ An x86_64 simulator requires its own measured library/config evidence and Intel 
 No interpreter execution, signing, upload, install or phone interaction.
 core (default) accepts the earlier core receipt without a module_set field.
 base7 requires matching verified library evidence and all seven native checks.
-game_boot requires the verified 34-module library and pinned wrapper closure.
+game_boot requires the verified 36-module library and pinned 40-file wrapper closure.
 HELP
 }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -228,7 +228,7 @@ if target_arch == 'x86_64':
 if module_set in ('base7','game_boot'):
     family=module_set
     prefix='GAME_BOOT' if family=='game_boot' else 'BASE7'
-    module_count=34 if family=='game_boot' else 27
+    module_count=36 if family=='game_boot' else 27
     for key, wanted in {family+'_sources':'verified', family+'_'+sdk:family+'-static-verified-not-executed'}.items():
         if receipt.get(key) != wanted: raise SystemExit('Native module receipt mismatch: '+key)
     verified={}
@@ -266,8 +266,9 @@ if module_set in ('base7','game_boot'):
         expected_paths=set(('Modules/timemodule.c Modules/_randommodule.c Modules/md5module.c Modules/md5.c Modules/md5.h '
                             'Modules/shamodule.c Modules/sha256module.c Modules/sha512module.c Modules/_io/_iomodule.c '
                             'Modules/_io/bufferedio.c Modules/_io/bytesio.c Modules/_io/fileio.c Modules/_io/iobase.c '
-                            'Modules/_io/stringio.c Modules/_io/textio.c Modules/_io/_iomodule.h').split())
-        if len(extra)!=16 or set(entry['path'] for entry in extra)!=expected_paths:
+                            'Modules/_io/stringio.c Modules/_io/textio.c Modules/_io/_iomodule.h '
+                            'Modules/operator.c Modules/datetimemodule.c').split())
+        if len(extra)!=18 or set(entry['path'] for entry in extra)!=expected_paths:
             raise SystemExit('Incomplete game_boot native source pins')
         expected_native.update({entry['path']:entry['sha256'] for entry in extra})
         pinned.update({entry['path']:sha(checked(upstream/entry['path'],upstream)) for entry in extra})
@@ -302,7 +303,8 @@ if module_set in ('base7','game_boot'):
                '_functools':'init_functools','zlib':'initzlib'}
     if family=='game_boot':
         additions.update({'time':'inittime','_random':'init_random','_md5':'init_md5',
-                          '_sha':'init_sha','_sha256':'init_sha256','_sha512':'init_sha512','_io':'init_io'})
+                          '_sha':'init_sha','_sha256':'init_sha256','_sha512':'init_sha512','_io':'init_io',
+                          'operator':'initoperator','datetime':'initdatetime'})
     rows=re.findall(r'\{\s*"([^"]+)"\s*,\s*([A-Za-z_][A-Za-z0-9_]*|0)\s*\}',config.read_text())
     if len(rows)!=module_count or set(name for name,fn in rows)!=baseline.union(additions):
         raise SystemExit('Unexpected native module name set for requested mode')
@@ -374,10 +376,10 @@ if [ "$module_set" != core ]; then
     compile_mode=(-DORIGINS_PYTHON_BASE7=1 -DORIGINS_PYTHON_GAME_BOOT=0)
     if [ "$module_set" = game_boot ]; then
         compile_mode=(-DORIGINS_PYTHON_BASE7=1 -DORIGINS_PYTHON_GAME_BOOT=1)
-        for symbol in _inittime _init_random _init_md5 _init_sha _init_sha256 _init_sha512 _init_io; do
+        for symbol in _inittime _init_random _init_md5 _init_sha _init_sha256 _init_sha512 _init_io _initoperator _initdatetime; do
             grep -Eq "^[[:space:]]*[0-9a-fA-F]+[[:space:]]+T[[:space:]]+${symbol}$" "$out/ARCHIVE_SYMBOLS.txt" || die "Game_boot init symbol missing: $symbol"
         done
-        for object in timemodule.o _randommodule.o md5module.o md5.o shamodule.o sha256module.o sha512module.o _iomodule.o bufferedio.o bytesio.o fileio.o iobase.o stringio.o textio.o; do
+        for object in timemodule.o _randommodule.o md5module.o md5.o shamodule.o sha256module.o sha512module.o _iomodule.o bufferedio.o bytesio.o fileio.o iobase.o stringio.o textio.o operator.o datetimemodule.o; do
             [ "$(grep -Fxc "$object" "$out/ARCHIVE_MEMBERS.txt")" -eq 1 ] || die "Game_boot object missing or duplicate: $object"
         done
     fi

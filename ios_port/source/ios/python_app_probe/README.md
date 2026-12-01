@@ -2,7 +2,9 @@
 
 ## Aktuális állapot – 2026-12-01
 
-Az ARM64 iPhone- és szimulátorapp fordítása és külön artifactellenőrzése sikeres. A core/base7 csomag 7 eredeti Lib-fájlt, a game_boot 34 beépített modult és 38 eredeti Lib-fájlt használ. A game_boot a JSON, regex, copy/weakref, string és traceback útját is vizsgálja; ezek a használt indulási/belépési forrásból következnek. A Linux hostpróbák sikeresek, iOS-runtime még nincs igazolva.
+Az ARM64 iPhone- és szimulátorapp fordítása és külön artifactellenőrzése sikeres volt a korábbi game_boot34/38 változattal. A core/base7 csomag továbbra7 eredeti Lib-fájlt használ. A jelen game_boot forrás-előkészítés36 beépített modult és40 eredeti Lib-fájlt követel: az operator/datetime natív modul és locale/functools wrapper a normál minimap-import/óra útját fedi le. Ez az új változat külön buildet/runtime-ellenőrzést igényel; a régi artifactok változatlan referenciák.
+
+A saját smoke valódi operator API-t és datetime.now mezőket vizsgál. A locale importja az upstream C-locale fallbackkal fut: _locale sem beépítve, sem betölthetően nem lehet jelen. A próba nem követel magyar OS-locale támogatást. A C++ bridge továbbra két hívás; a finalize és a core/base7 út változatlan.
 
 Az app egyszer indítja az interpretert, saját C++ modullal és Unicode-ellenőrzéssel dolgozik, majd `Py_Finalize`-t hív. Bundle ID: `eu.sorin2.origins.pythonprobe`; minimum iOS15. A core/base7/game_boot mód ugyanazt a próbaappot frissíti, nem három külön alkalmazást telepít. Játékforrást és játékadatot nem tartalmaz.
 

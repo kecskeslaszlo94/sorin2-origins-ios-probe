@@ -19,6 +19,7 @@ module_set = getattr(sys, '_origins_probe_module_set', 'core')
 assert module_set in ('core', 'base7', 'game_boot')
 base7_passed = False
 game_boot_passed = False
+gameplay_passed = False
 game_boot_modules = ''
 if module_set in ('base7', 'game_boot'):
     # Direct native APIs only; no extra stdlib wrapper or additional C++ calls.
@@ -67,7 +68,47 @@ if module_set == 'game_boot':
     import weakref
     import string
     import traceback
-    # These are pure-Python wrappers; the existing 34-module library stays fixed.
+    import operator
+    import datetime
+    # The source-justified minimap path needs these two real native modules.
+    assert 'operator' in sys.builtin_module_names
+    assert 'datetime' in sys.builtin_module_names
+    assert operator.add(19, 23) == 42
+    assert operator.itemgetter('value')({'value': 42}) == 42
+    assert operator.methodcaller('upper')('probe') == 'PROBE'
+    now = datetime.datetime.now()
+    assert 1 <= now.year <= 9999 and 1 <= now.month <= 12
+    assert datetime.date(now.year, now.month, now.day) == now.date()
+    assert 0 <= now.hour < 24 and 0 <= now.minute < 60 and 0 <= now.second < 60
+    assert 0 <= now.microsecond < 1000000
+    assert operator.attrgetter('year')(now) == now.year
+    assert datetime.datetime(2020, 2, 28) + datetime.timedelta(days=1) == datetime.datetime(2020, 2, 29)
+    # Exercise the actual upstream fallback, not an OS-locale implementation.
+    assert '_locale' not in sys.builtin_module_names and '_locale' not in sys.modules
+    try:
+        __import__('_locale')
+    except ImportError:
+        pass
+    else:
+        raise AssertionError('unexpected _locale module; C fallback was not tested')
+    import locale
+    import functools
+    assert '_locale' not in sys.modules
+    assert locale.setlocale(locale.LC_ALL) == 'C'
+    assert locale.setlocale(locale.LC_ALL, 'C') == 'C'
+    assert locale.localeconv()['decimal_point'] == '.'
+    assert locale.strcoll('a', 'b') < 0 and locale.strxfrm('probe') == 'probe'
+    assert locale.atof('1234.5') == 1234.5
+    assert locale.format_string('%.2f', 1234.5, grouping=True) == '1234.50'
+    try:
+        locale.setlocale(locale.LC_ALL, 'hu_HU')
+    except locale.Error:
+        pass
+    else:
+        raise AssertionError('C fallback unexpectedly accepted an OS locale')
+    assert functools.partial(operator.add, 19)(23) == 42
+    gameplay_passed = True
+    # JSON/re remain pure-Python, with no optional accelerator dependency.
     assert '_json' not in sys.builtin_module_names and '_json' not in sys.modules
     document = {'text': text, 'values': [0, 1.25, True, None]}
     json_ascii = json.dumps(document, ensure_ascii=True, sort_keys=True)
@@ -185,7 +226,7 @@ if module_set == 'game_boot':
     game_boot_modules = ', '.join(sorted(loaded))
     game_boot_passed = True
 # Reject accidental imports from higher modes, including on a superset host lib.
-next_native = ('time', '_random', '_md5', '_sha', '_sha256', '_sha512', '_io')
+next_native = ('time', '_random', '_md5', '_sha', '_sha256', '_sha512', '_io', 'operator', 'datetime')
 if module_set == 'core':
     for name in ('math', '_struct', 'binascii', '_collections', 'itertools', '_functools', 'zlib') + next_native:
         assert name not in sys.modules
@@ -196,5 +237,6 @@ RESULT = {'passed': True, 'utf8_bytes': len(encoded), 'unicode_units': len(text)
           'imports': 'sys, codecs, encodings, origins_probe', 'bridge_calls': 2,
           'module_set': module_set, 'base7_passed': base7_passed,
           'game_boot_passed': game_boot_passed, 'game_boot_modules': game_boot_modules,
+          'gameplay_passed': gameplay_passed,
           'native_checks': 'math, _struct, binascii, _collections, itertools, _functools, zlib'
                            if base7_passed else ''}

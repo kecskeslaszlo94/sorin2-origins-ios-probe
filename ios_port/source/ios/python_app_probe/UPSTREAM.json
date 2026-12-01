@@ -749,6 +749,16 @@
       "path": "Lib/weakref.py",
       "sha256": "6c90f2a5244023569c841d47eb660b1d43136a78e33f5839d410b5acf7e589a0",
       "bytes": 14830
+    },
+    {
+      "path": "Lib/locale.py",
+      "sha256": "3f45f12f0269829d8e3054f76ce4960d8c23c7250e5ddd23d62177300afe50c7",
+      "bytes": 102834
+    },
+    {
+      "path": "Lib/functools.py",
+      "sha256": "382802ef1ced2b68f5381192075d080bfe9dd5cb3a09cb9eff5f79396e3c9bdd",
+      "bytes": 4806
     }
   ],
   "game_boot_native": [
@@ -815,7 +825,15 @@
     {
       "path": "Modules/_io/_iomodule.h",
       "sha256": "f113eda6d17174e5273c7f2a687ae7e47d7cb3cb7d69b5ced71eedd7906969cf"
+    },
+    {
+      "path": "Modules/operator.c",
+      "sha256": "16feb8bf9a8b7bcc5150a0567a88f778eecf448bd69127325d45f6fd55e4df00"
+    },
+    {
+      "path": "Modules/datetimemodule.c",
+      "sha256": "1e134c60794934c2ec15859fbc0d4c3d2d166a45f5f8fe655b0ae386e5cf1292"
     }
   ],
-  "game_boot_scope": "Optional pinned tempfile/io/random/hashlib wrapper closure; 34 native names required; no complete stdlib or game compatibility claim"
+  "game_boot_scope": "Pinned40-file wrapper closure and36 native names; operator/datetime and actual C-locale fallback; no complete stdlib or game compatibility claim"
 }

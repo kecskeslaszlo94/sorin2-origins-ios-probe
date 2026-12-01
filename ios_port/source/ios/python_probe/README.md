@@ -1,14 +1,18 @@
 # CPython 2.7.18 iOS static-library probe
 
-## Aktuális állapot – 2026-12-01
+## Aktuális állapot – 2026-12-02
 
-Az ARM64 iPhone- és szimulátorkönyvtár core, base7 és game_boot módja lefordult és külön artifactellenőrzést kapott. A game_boot 34 beépített modult tartalmaz. Ez fordítási és ABI-bizonyíték; iOS-interpreterfutást nem igazol.
+Az ARM64 iPhone- és szimulátorkönyvtár core, base7 és game_boot módja lefordult és külön artifactellenőrzést kapott. A korábbi game_boot artifact 34 beépített modult tartalmaz; ez változatlan referencia. Az új forrás 36 modult kér: kizárólag operator/initoperator és datetime/initdatetime került hozzá. Az új 36-os Apple build és iOS-runtime még nincs igazolva. Ez fordítási és ABI-bizonyíték; iOS-interpreterfutást nem igazol.
 
 A helper natív ARM64 vagy Intel macOS hoston használható. Alapértelmezés: `--target both --simulator-arch arm64`. Az új, külön mért x86_64 szimulátorág: `--target simulator --simulator-arch x86_64`, kizárólag Intel hoston. A készülékes cél mindig ARM64. Az x86_64 szimulátorkönyvtár fordítása és külön artifactellenőrzése is sikeres; a runtime ettől külön kapu.
 
 Mindkét architektúra saját SDK-mérést, generált pyconfigot, célplatformot és statikus könyvtárat igényel. ARM-könyvtár átnevezése nem támogatott. A `--module-set core|base7|game_boot` választás és a 20 perces public CI-határ megmarad. Helyi kimenetet a script nem ír felül; nincs signing vagy telepítés.
 
 Az alábbi rész az eredeti ARM64 alapút és korábbi hibajavítások történeti leírása. Aktuális futásazonosító, hash és nyitott kapu: `docs/STATE.md` és az adott run nyugtája.
+
+## game_boot: operator és datetime
+
+A kiválasztott game_boot készlet 20 alapmodul + 7 base7 + 9 game_boot modult kér. A Modules/operator.c és Modules/datetimemodule.c a változatlan CPython 8d21aa21f2cbc6d50aab3f420bb23be1d081dac4 pinből származik; pontos hashük és a már meglévő timefuncs.h/datetime.h függőség az UPSTREAM.json game_boot_native_delta mezőjében található. A regiszter 36 nevet, 16 valóban definiált addon init szimbólumot, 16 game_boot archive objektumot és a datetime által használt _PyTime_DoubleToTimet definíciót követeli meg. A meglévő SDK-próba gettimeofday/localtime/gmtime/time deklaráció- és linkkapuja megmarad. Nincs új _locale, _strptime, calendar vagy wrapper; core/base7 és az architektúra/ABI/patch kapuk változatlanok.
 
 ## Eredeti alapút és hibajavítások (történeti)
 Önálló, upstream-only kompatibilitási próba. Nincs játékforrás, Android
