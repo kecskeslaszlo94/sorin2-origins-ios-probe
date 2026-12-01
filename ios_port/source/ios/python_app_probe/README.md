@@ -1,14 +1,14 @@
 # Saját iOS Python 2.7 beágyazási próba
 
-## Aktuális állapot – 2026-12-01
+## Aktuális állapot – 2026-12-02
 
-Az ARM64 iPhone- és szimulátorapp fordítása és külön artifactellenőrzése sikeres volt a korábbi game_boot34/38 változattal. A core/base7 csomag továbbra7 eredeti Lib-fájlt használ. A jelen game_boot forrás-előkészítés36 beépített modult és40 eredeti Lib-fájlt követel: az operator/datetime natív modul és locale/functools wrapper a normál minimap-import/óra útját fedi le. Ez az új változat külön buildet/runtime-ellenőrzést igényel; a régi artifactok változatlan referenciák.
+Az ARM64 iPhone- és szimulátorapp új game_boot36/40 változata is lefordult és külön teljes artifactauditot kapott: device run46770002434, simulator run46770007990, forrás91db5e39295f7201f4e35ce9a61a831226b8acec. A könyvtár mindkettőhöz run46768958807. A40 Lib-fájl az operator/datetime és locale/functools minimap-import/óra útját fedi le. A valódi Linux C++ embedding core/base7/game_boot módja PASS, iOS-runtime viszont még nincs igazolva. A core/base7 csomag továbbra7 Lib-fájl; a régi34/38 artifactok változatlan referenciák.
 
 A saját smoke valódi operator API-t és datetime.now mezőket vizsgál. A locale importja az upstream C-locale fallbackkal fut: _locale sem beépítve, sem betölthetően nem lehet jelen. A próba nem követel magyar OS-locale támogatást. A C++ bridge továbbra két hívás; a finalize és a core/base7 út változatlan.
 
 Az app egyszer indítja az interpretert, saját C++ modullal és Unicode-ellenőrzéssel dolgozik, majd `Py_Finalize`-t hív. Bundle ID: `eu.sorin2.origins.pythonprobe`; minimum iOS15. A core/base7/game_boot mód ugyanazt a próbaappot frissíti, nem három külön alkalmazást telepít. Játékforrást és játékadatot nem tartalmaz.
 
-Az új opcionális `--simulator-arch x86_64` út saját x86_64 libraryt, pyconfigot és hiteles mért ABI-evidenciát követel; az alap ARM64 és a készülékes ARM64 út megmarad. Az Intel Apple-build és artifactellenőrzés sikeres; a tényleges iOS-szimulátoros futás külön, még nyitott kapu. A script nem telepít vagy futtat appot.
+Az új opcionális `--simulator-arch x86_64` út saját x86_64 libraryt, pyconfigot és hiteles mért ABI-evidenciát követel; az alap ARM64 és a készülékes ARM64 út megmarad. A korábbi34/38 x86_64 Apple-build és artifactellenőrzés sikeres; a két Intel coldboot-próba apptelepítés előtt elakadt, a második takarítása sem igazolt. Új36/40 x86_64 build és tényleges iOS-szimulátoros futás nincs. A script nem telepít vagy futtat appot.
 
 A szimulátoros futtató külön ellenőrzi a forrás-runhoz és tar-hashhez kötött app-evidenciát, az architektúrát és a pontos Lib-allowlistet. Egy indítás és tulajdonoshoz kötött takarítás után is külön kell értékelni a tényleges appképet/eredményt. Egy build vagy screenshot-létrehozás nem interpreter-PASS.
 

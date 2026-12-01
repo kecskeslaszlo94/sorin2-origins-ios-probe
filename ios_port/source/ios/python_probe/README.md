@@ -2,7 +2,7 @@
 
 ## Aktuális állapot – 2026-12-02
 
-Az ARM64 iPhone- és szimulátorkönyvtár core, base7 és game_boot módja lefordult és külön artifactellenőrzést kapott. A korábbi game_boot artifact 34 beépített modult tartalmaz; ez változatlan referencia. Az új forrás 36 modult kér: kizárólag operator/initoperator és datetime/initdatetime került hozzá. Az új 36-os Apple build és iOS-runtime még nincs igazolva. Ez fordítási és ABI-bizonyíték; iOS-interpreterfutást nem igazol.
+Az ARM64 iPhone- és szimulátorkönyvtár core, base7 és game_boot módja lefordult és külön artifactellenőrzést kapott. A korábbi game_boot artifact 34 beépített modult tartalmaz; ez változatlan referencia. Az új forrás 36 modult kér: kizárólag operator/initoperator és datetime/initdatetime került hozzá. Az új36-os ARM64 Apple build és teljes artifactaudit is PASS: run46768958807, forrás91db5e39295f7201f4e35ce9a61a831226b8acec, célonként136 valódi Mach-O objektummal és36 regiszterbejegyzéssel. A külön Linux operator/datetime runtime is PASS; iOS-runtime továbbra nincs igazolva. Ez fordítási és ABI-bizonyíték; iOS-interpreterfutást nem igazol.
 
 A helper natív ARM64 vagy Intel macOS hoston használható. Alapértelmezés: `--target both --simulator-arch arm64`. Az új, külön mért x86_64 szimulátorág: `--target simulator --simulator-arch x86_64`, kizárólag Intel hoston. A készülékes cél mindig ARM64. Az x86_64 szimulátorkönyvtár fordítása és külön artifactellenőrzése is sikeres; a runtime ettől külön kapu.
 
