@@ -7,13 +7,15 @@ export GIT_TERMINAL_PROMPT=0
 usage() {
     cat <<'HELP'
 Usage: bash tools/ios/build_python_probe.sh --run-id NEW_IDENTIFIER [--module-set core|base7|game_boot]
+       [--target both|device|simulator] [--simulator-arch arm64|x86_64]
        bash tools/ios/build_python_probe.sh --help
 
-Requires macOS, full Xcode, Apple Clang, both iOS SDKs, Git and Make.
-Supports native ARM64 or Intel x86_64 hosts; both iOS targets remain ARM64.
-Measures device and simulator ABIs before the reviewed CPython host/target probe.
+Requires macOS, full Xcode, Apple Clang, selected iOS SDKs, Git, Make and Python 3.
+Default target=both and simulator-arch=arm64 preserve both ARM64 outputs.
+x86_64 requires target=simulator on an Intel x86_64 host; device is always ARM64.
+Measures only selected target ABIs before the reviewed CPython host/target probe.
 Exit 1: a measured ABI, bootstrap, configure, library or verification failure.
-Exit 0: both static libraries verified; still NOT an iOS interpreter runtime validation.
+Exit 0: all selected static libraries verified; still NOT an iOS interpreter runtime validation.
 Applies hash-checked host and iOS configure patches. No install, signing or publishing.
 core (default): unchanged minimal target module set.
 base7: add math, _struct, binascii, _collections, itertools, _functools and zlib
@@ -27,6 +29,10 @@ die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 run_id=
 module_set=core
 module_set_seen=no
+target=both
+target_seen=no
+simulator_arch=arm64
+simulator_arch_seen=no
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --help) usage; exit 0 ;;
@@ -38,13 +44,39 @@ while [ "$#" -gt 0 ]; do
             [ "$#" -ge 2 ] || die '--module-set requires a value.'
             [ "$module_set_seen" = no ] || die '--module-set may be supplied only once.'
             module_set=$2; module_set_seen=yes; shift 2 ;;
+        --target)
+            [ "$#" -ge 2 ] || die '--target requires a value.'
+            [ "$target_seen" = no ] || die '--target may be supplied only once.'
+            target=$2; target_seen=yes; shift 2 ;;
+        --simulator-arch)
+            [ "$#" -ge 2 ] || die '--simulator-arch requires a value.'
+            [ "$simulator_arch_seen" = no ] || die '--simulator-arch may be supplied only once.'
+            simulator_arch=$2; simulator_arch_seen=yes; shift 2 ;;
         *) die "Unknown argument: $1" ;;
     esac
 done
 case "$module_set" in core|base7|game_boot) ;; *) die 'Module set must be core, base7 or game_boot.' ;; esac
+case "$target" in both|device|simulator) ;; *) die 'Target must be both, device or simulator.' ;; esac
+case "$simulator_arch" in arm64|x86_64) ;; *) die 'Simulator architecture must be arm64 or x86_64.' ;; esac
+if [ "$simulator_arch" = x86_64 ] && [ "$target" != simulator ]; then
+    die 'x86_64 requires --target simulator; device remains ARM64.'
+fi
+selected_sdks=(iphoneos iphonesimulator)
+selected_targets=(device simulator)
+case "$target" in
+    device) selected_sdks=(iphoneos); selected_targets=(device) ;;
+    simulator) selected_sdks=(iphonesimulator); selected_targets=(simulator) ;;
+esac
+target_arch=arm64
+if [ "$target" = simulator ]; then target_arch=$simulator_arch; fi
+simulator_triple="$simulator_arch-apple-ios15.0-simulator"
+simulator_python_platform="darwin-$simulator_arch-iphonesimulator"
 case "$run_id" in ''|*[!A-Za-z0-9._-]*|.|..) die 'Supply a safe, new run identifier.' ;; esac
 [ "${#run_id}" -le 80 ] || die 'Run identifier is too long.'
 [ "$(uname -s)" = Darwin ] || die 'This diagnostic requires macOS; no build was attempted.'
+if [ "$simulator_arch" = x86_64 ]; then
+    [ "$(uname -m)" = x86_64 ] || die 'x86_64 simulator requires an Intel x86_64 host; no build was attempted.'
+fi
 
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 root=$(cd "$script_dir/../.." && pwd -P)
@@ -76,7 +108,8 @@ out="$root/build/python_probe/$run_id"
 [ ! -e "$out" ] && [ ! -L "$out" ] || die "Output already exists; preserve it and choose a new --run-id: $out"
 mkdir -p "$root/build/python_probe"
 mkdir "$out" || die 'Cannot exclusively create the output directory.'
-mkdir -p "$out/evidence/logs" "$out/evidence/abi" "$out/host" "$out/iphoneos" "$out/iphonesimulator"
+mkdir -p "$out/evidence/logs" "$out/evidence/abi" "$out/host"
+for selected_sdk in "${selected_sdks[@]}"; do mkdir "$out/$selected_sdk"; done
 evidence="$out/evidence"
 printf '# Recorded diagnostic commands; not an automatic retry script.\n' > "$evidence/COMMANDS.sh"
 printf 'step\tstarted_utc\tfinished_utc\texit_code\n' > "$evidence/COMMAND_STATUS.tsv"
@@ -141,6 +174,35 @@ if [ "$module_set" != core ]; then
     base7_device_status=not-run
     base7_simulator_status=not-run
 fi
+
+if [ "$target" = simulator ]; then
+    abi_device=not-requested; device_status=not-requested; base7_device_status=not-requested
+elif [ "$target" = device ]; then
+    abi_simulator=not-requested; simulator_status=not-requested; base7_simulator_status=not-requested
+fi
+
+select_target() {
+    case "$1" in
+        iphoneos) target_arch=arm64; triple=arm64-apple-ios15.0; target_host=aarch64-apple-darwin; expected_platform_number=2 ;;
+        iphonesimulator)
+            target_arch=$simulator_arch; triple=$simulator_triple; expected_platform_number=7
+            if [ "$target_arch" = arm64 ]; then target_host=aarch64-apple-darwin; else target_host=x86_64-apple-darwin; fi ;;
+        *) die 'Unexpected target SDK.' ;;
+    esac
+    python_platform="darwin-$target_arch-$1"
+}
+
+verify_target_abi() {
+    local abi_name
+    if [ "$platform" = iphoneos ]; then abi_name=device; else abi_name=simulator; fi
+    run_capture "$platform-abi-config-check" "$root" python3 "$evidence/abi/verify-target.py" \
+        "$target_arch" "$triple" "$python_platform" \
+        "$evidence/abi/$abi_name.ll" "$evidence/abi/$abi_name-predefined.txt" \
+        "$out/$platform/pyconfig.h" "$out/$platform/Makefile" \
+        "$evidence/logs/$platform-configure.log" "$root/source/ios/python_probe/abi_probe.c" \
+        "$evidence/abi/$abi_name-VERIFIED.json"
+    [ "$last_rc" -eq 0 ]
+}
 
 # This wrapper always returns 0 so independent diagnostics can continue.
 # The actual command status is retained explicitly and examined by each caller.
@@ -210,7 +272,7 @@ prepare_base7_target() {
     [ "$last_rc" -eq 0 ] || return 1
     run_capture "$platform-base7-zlib-header-check" "$out/host" env -u PYTHONHOME PYTHONPATH="$src/Lib" \
         "$host_python" -B -S "$evidence/${module_dir}/${module_checker}" zlib \
-        "$evidence/logs/$platform-base7-zlib-dependencies.log" "$evidence/logs/$platform-base7-zlib-macros.log" "$sdk_path"
+        "$evidence/logs/$platform-base7-zlib-dependencies.log" "$evidence/logs/$platform-base7-zlib-macros.log" "$sdk_path" "$target_arch"
     [ "$last_rc" -eq 0 ] || return 1
     run_capture "$platform-base7-zlib-header-hash" "$root" shasum -a 256 "$sdk_path/usr/include/zlib.h"
     [ "$last_rc" -eq 0 ] || return 1
@@ -346,7 +408,7 @@ finalize() {
         if ! cmp -s "$evidence/${module_prefix}_DEFINITIONS.before.sha256" "$evidence/${module_prefix}_DEFINITIONS.after.sha256"; then
             base7_source_status=definition-drift; overall=base7-definition-drift; final_rc=1
         fi
-        for platform in iphoneos iphonesimulator; do
+        for platform in "${selected_sdks[@]}"; do
             if [ -f "$out/$platform/Modules/Setup.local" ]; then
                 cp "$out/$platform/Modules/Setup.local" "$evidence/${module_dir}/$platform-Setup.local"
                 if ! check_base7_setup final; then
@@ -372,6 +434,7 @@ finalize() {
 
     printf 'status=%s\nexit_code=%s\nabi_device=%s\nabi_simulator=%s\nupstream=%s\nhost=%s\ntarget_configure=%s\nhost_arm64_patch=%s\npatches_applied=%s\nios_interpreter_pass=false\n' \
         "$overall" "$final_rc" "$abi_device" "$abi_simulator" "$upstream_status" "$host_status" "$target_status" "$host_patch_status" "$patches_applied" > "$evidence/STATUS.txt"
+    printf 'target=%s\nsimulator_arch=%s\ntarget_arch=%s\n' "$target" "$simulator_arch" "$target_arch" >> "$evidence/STATUS.txt"
     printf 'iphoneos=%s\niphonesimulator=%s\nios_cross_patch=%s\n' "$device_status" "$simulator_status" "$target_patch_status" >> "$evidence/STATUS.txt"
     printf 'module_set=%s\nbase7_sources=%s\nbase7_iphoneos=%s\nbase7_iphonesimulator=%s\n' \
         "$module_set" "$base7_source_status" "$base7_device_status" "$base7_simulator_status" >> "$evidence/STATUS.txt"
@@ -385,11 +448,17 @@ finalize() {
     fi
     cat > "$evidence/RECEIPT.json" <<JSON
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "started_utc": "$started_utc",
   "finished_utc": "$(date -u '+%Y-%m-%dT%H:%M:%SZ')",
   "run_id": "$run_id",
   "module_set": "$module_set",
+  "target": "$target",
+  "simulator_arch": "$simulator_arch",
+  "target_arch": "$target_arch",
+  "iphoneos_triple": "arm64-apple-ios15.0",
+  "iphonesimulator_triple": "$simulator_triple",
+  "iphonesimulator_python_platform": "$simulator_python_platform",
   "game_boot_sources": "$game_boot_source",
   "game_boot_iphoneos": "$game_boot_device",
   "game_boot_iphonesimulator": "$game_boot_simulator",
@@ -443,7 +512,8 @@ JSON
         host-config.log host-pyconfig.h iphoneos-config.log iphoneos-pyconfig.h
         iphonesimulator-config.log iphonesimulator-pyconfig.h
         libraries/iphoneos-libpython2.7.a libraries/iphonesimulator-libpython2.7.a
-        abi/target-platform.c
+        abi/target-platform.c abi/verify-target.py
+        abi/device-VERIFIED.json abi/simulator-VERIFIED.json
         abi/ios-entropy-api.c
         build-interpreter.mk
         abi/device-predefined.txt abi/device.ll
@@ -454,7 +524,7 @@ JSON
             ${module_prefix}_DEFINITIONS.before.sha256 ${module_prefix}_DEFINITIONS.after.sha256
             ${module_dir}/Setup.local ${module_dir}/zlib-probe.c ${module_dir}/${module_checker})
         if [ "$module_set" = game_boot ]; then payload+=("$module_dir/sdk-api-probe.c"); fi
-        for platform in iphoneos iphonesimulator; do
+        for platform in "${selected_sdks[@]}"; do
             payload+=("${module_dir}/$platform-Setup.local" "${module_dir}/$platform-config.c" "${module_dir}/$platform-MODULES.json"
                 "${module_dir}/$platform-Setup.before.sha256" "${module_dir}/$platform-Setup.configured.sha256"
                 "${module_dir}/$platform-Setup.after.sha256" "${module_dir}/$platform-Setup.final.sha256"
@@ -494,6 +564,7 @@ run_capture machine "$root" uname -m
 [ "$last_rc" -eq 0 ] || die 'Cannot measure host architecture.'
 host_machine=$(cat "$evidence/logs/machine.log")
 case "$host_machine" in arm64|x86_64) ;; *) die 'Native ARM64 or Intel x86_64 macOS host required.' ;; esac
+if [ "$simulator_arch" = x86_64 ]; then [ "$host_machine" = x86_64 ] || die 'x86_64 simulator requires Intel host.'; fi
 run_capture host-arch "$root" /usr/bin/arch
 [ "$last_rc" -eq 0 ] || die 'Cannot measure /usr/bin/arch.'
 host_arch_name=$(cat "$evidence/logs/host-arch.log")
@@ -515,12 +586,70 @@ run_capture xcode "$root" xcodebuild -version
 run_capture git-version "$root" git --version
 run_capture make-version "$root" make --version
 
-# Both target measurements are attempted before any network/host build action.
-for platform in device simulator; do
+cat > "$evidence/abi/verify-target.py" <<'ABI_CHECK'
+import hashlib, json, pathlib, re, sys
+arch, triple, python_platform = sys.argv[1:4]
+ir_path, macros_path, config_path, make_path, configure_path, source_path, output_path = map(pathlib.Path, sys.argv[4:])
+assert arch in ('arm64', 'x86_64'), 'Unexpected target architecture'
+ir = ir_path.read_text(); macros = macros_path.read_text(); config = config_path.read_text()
+makefile = make_path.read_text(); configure = configure_path.read_text()
+actual_triple = re.search(r'^target triple = "([^"]+)"$', ir, re.M).group(1)
+normalize = lambda value: value.replace('ios15.0.0', 'ios15.0')
+assert normalize(actual_triple) == triple, 'LLVM IR target triple mismatch'
+cpu = r'(__arm64__|__aarch64__)' if arch == 'arm64' else r'__x86_64__'
+opposite = r'__x86_64__' if arch == 'arm64' else r'(__arm64__|__aarch64__)'
+assert re.search(r'^#define\s+' + cpu + r'\s+', macros, re.M), 'Expected CPU macro missing'
+assert not re.search(r'^#define\s+' + opposite + r'\s+', macros, re.M), 'Conflicting CPU macro'
+assert re.search(r'^#define\s+__LP64__\s+1\s*$', macros, re.M), 'LP64 macro missing'
+fields = ('pointer', 'long', 'long_double', 'size_t', 'fpos_t', 'off_t', 'wchar_t', 'pthread_t', 'va_list')
+measured = {}
+for kind in ('sizeof', 'alignof'):
+    rows = re.findall(r'^@abi_' + kind + r'_(\w+)\s*=\s*[^\n]*?\bconstant i64 ([0-9]+)\b', ir, re.M)
+    assert len(rows) == len(fields) and set(k for k,v in rows) == set(fields), 'Incomplete or duplicate ABI measurements'
+    measured[kind] = {k:int(v) for k,v in rows}
+    assert all(v > 0 for v in measured[kind].values()), 'Invalid ABI value'
+assert re.search(r'^@abi_char_bit\s*=\s*[^\n]*?\bconstant i64 8\b', ir, re.M), 'Non-octet target'
+mapping = {'pointer':'SIZEOF_VOID_P', 'long':'SIZEOF_LONG', 'long_double':'SIZEOF_LONG_DOUBLE',
+           'size_t':'SIZEOF_SIZE_T', 'fpos_t':'SIZEOF_FPOS_T', 'off_t':'SIZEOF_OFF_T',
+           'wchar_t':'SIZEOF_WCHAR_T', 'pthread_t':'SIZEOF_PTHREAD_T'}
+configured = {}
+for field, macro in mapping.items():
+    rows = re.findall(r'^#define\s+' + macro + r'\s+([0-9]+)\s*$', config, re.M)
+    assert len(rows) == 1, 'Missing or duplicate pyconfig field: ' + macro
+    configured[macro] = int(rows[0])
+    assert configured[macro] == measured['sizeof'][field], 'ABI/pyconfig mismatch: ' + macro
+assert measured['sizeof']['pointer'] == 8 and measured['sizeof']['long'] == 8, 'Expected measured LP64'
+assert re.search(r'^checking whether we are cross compiling\.\.\. yes\s*$', configure, re.M), 'Configure was not cross compiling'
+assert re.search(r'^_PYTHON_HOST_PLATFORM\s*=\s*' + re.escape(python_platform) + r'\s*$', makefile, re.M), 'Makefile target platform mismatch'
+sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
+proof = {'schema_version':1, 'status':'verified', 'target_arch':arch, 'target_triple':triple,
+         'llvm_target_triple':actual_triple, 'python_platform':python_platform, 'cross_compiling':True,
+         'measured_sizes':measured['sizeof'], 'measured_alignments':measured['alignof'],
+         'pyconfig_sizes':configured, 'measured_only_without_pyconfig_field':['va_list'],
+         'input_sha256':{k:sha(p) for k,p in [('abi_ir',ir_path),('predefined',macros_path),
+             ('pyconfig',config_path),('makefile',make_path),('configure_stdout',configure_path),('abi_source',source_path)]},
+         'runtime_verified':False}
+output_path.write_text(json.dumps(proof,indent=2)+'\n')
+print('Selected target ABI, pyconfig sizes and cross-Makefile platform verified; no target execution')
+ABI_CHECK
+
+# Selected target measurements precede any network/host build action.
+for platform in "${selected_targets[@]}"; do
     if [ "$platform" = device ]; then
-        sdk=iphoneos; triple=arm64-apple-ios15.0
+        sdk=iphoneos
     else
-        sdk=iphonesimulator; triple=arm64-apple-ios15.0-simulator
+        sdk=iphonesimulator
+    fi
+    select_target "$sdk"
+    if [ "$sdk" = iphoneos ]; then metadata_triple=targets.device; metadata_platform=target_platforms.device
+    else metadata_triple="simulator_targets.$simulator_arch.triple"; metadata_platform="simulator_targets.$simulator_arch.python_platform"; fi
+    run_capture "$platform-metadata-triple" "$root" plutil -extract "$metadata_triple" raw -o - "$root/source/ios/python_probe/UPSTREAM.json"
+    [ "$last_rc" -eq 0 ] && [ "$(cat "$evidence/logs/$platform-metadata-triple.log")" = "$triple" ] || die 'Selected target triple differs from pinned metadata.'
+    run_capture "$platform-metadata-platform" "$root" plutil -extract "$metadata_platform" raw -o - "$root/source/ios/python_probe/UPSTREAM.json"
+    [ "$last_rc" -eq 0 ] && [ "$(cat "$evidence/logs/$platform-metadata-platform.log")" = "$python_platform" ] || die 'Selected Python platform differs from pinned metadata.'
+    if [ "$sdk" = iphonesimulator ]; then
+        run_capture "$platform-metadata-host" "$root" plutil -extract "simulator_targets.$simulator_arch.configure_host" raw -o - "$root/source/ios/python_probe/UPSTREAM.json"
+        [ "$last_rc" -eq 0 ] && [ "$(cat "$evidence/logs/$platform-metadata-host.log")" = "$target_host" ] || die 'Selected configure host differs from pinned metadata.'
     fi
     ready=yes
     run_capture "$platform-sdk-version" "$root" xcrun --sdk "$sdk" --show-sdk-version
@@ -545,17 +674,25 @@ for platform in device simulator; do
         if [ "$platform" = device ]; then expect_simulator=0; else expect_simulator=1; fi
         cat > "$evidence/abi/target-platform.c" <<'C'
 #include <TargetConditionals.h>
-#if !defined(__arm64__) || !defined(__LP64__) || !TARGET_OS_IPHONE || TARGET_OS_MACCATALYST
+#if !defined(__LP64__) || !TARGET_OS_IPHONE || TARGET_OS_MACCATALYST
 #error Unexpected Apple target
+#endif
+#if EXPECT_X86_64
+#if !defined(__x86_64__) || !TARGET_OS_SIMULATOR
+#error Expected x86_64 iOS Simulator
+#endif
+#elif !defined(__arm64__)
+#error Expected ARM64 Apple target
 #endif
 #if TARGET_OS_SIMULATOR != EXPECT_SIMULATOR
 #error Device/simulator SDK mismatch
 #endif
-_Static_assert(sizeof(void *) == 8 && sizeof(long) == 8, "Expected ARM64 LP64 ABI");
+_Static_assert(sizeof(void *) == 8 && sizeof(long) == 8, "Expected LP64 ABI");
 int ios_probe_target_platform;
 C
+        expect_x86_64=0; if [ "$target_arch" = x86_64 ]; then expect_x86_64=1; fi
         run_capture "$platform-sdk-platform" "$root" "$clang_path" -target "$triple" -isysroot "$sdk_path" \
-            -std=c11 -DEXPECT_SIMULATOR="$expect_simulator" -c "$evidence/abi/target-platform.c" -o "$out/$platform-platform.o"
+            -std=c11 -DEXPECT_SIMULATOR="$expect_simulator" -DEXPECT_X86_64="$expect_x86_64" -c "$evidence/abi/target-platform.c" -o "$out/$platform-platform.o"
         [ "$last_rc" -eq 0 ] || die 'Selected SDK/triple failed the target platform check.'
         run_capture "$platform-predefined" "$root" "$clang_path" -target "$triple" -isysroot "$sdk_path" -dM -E -x c /dev/null
         macros_rc=$last_rc
@@ -860,7 +997,10 @@ if mode == 'zlib':
     assert header in dependencies and os.path.isfile(header), 'zlib.h is not from the selected SDK'
     for macro in ('ZLIB_VERSION', 'ZLIB_VERNUM', '__APPLE__'):
         assert re.search(r'^#define\s+' + macro + r'\s+', macros, re.M), macro
-    assert re.search(r'^#define\s+(__arm64__|__aarch64__)\s+', macros, re.M), 'not ARM64'
+    expected_arch = sys.argv[5]
+    assert expected_arch in ('arm64', 'x86_64'), 'unknown target architecture'
+    pattern = r'(__arm64__|__aarch64__)' if expected_arch == 'arm64' else r'__x86_64__'
+    assert re.search(r'^#define\s+' + pattern + r'\s+', macros, re.M), 'wrong target architecture'
     print('SDK zlib header/macros verified: ' + header)
 elif mode == 'registry':
     text = open(sys.argv[2]).read()
@@ -963,7 +1103,10 @@ elif mode == 'zlib':
     assert header in dependencies and os.path.isfile(header), 'zlib.h is not from the selected SDK'
     for macro in ('ZLIB_VERSION', 'ZLIB_VERNUM', '__APPLE__'):
         assert re.search(r'^#define\s+' + macro + r'\s+', macros, re.M), macro
-    assert re.search(r'^#define\s+(__arm64__|__aarch64__)\s+', macros, re.M), 'not ARM64'
+    expected_arch = sys.argv[5]
+    assert expected_arch in ('arm64', 'x86_64'), 'unknown target architecture'
+    pattern = r'(__arm64__|__aarch64__)' if expected_arch == 'arm64' else r'__x86_64__'
+    assert re.search(r'^#define\s+' + pattern + r'\s+', macros, re.M), 'wrong target architecture'
     print('SDK zlib header/macros verified: ' + header)
 elif mode == 'registry':
     text = open(sys.argv[2]).read()
@@ -1003,14 +1146,13 @@ GAME_CHECK
         fi
         (cd "$evidence" && shasum -a 256 "${module_definitions[@]}") > "$evidence/${module_prefix}_DEFINITIONS.before.sha256"
     fi
-    for platform in iphoneos iphonesimulator; do
+    for platform in "${selected_sdks[@]}"; do
         if [ "$platform" = iphoneos ]; then
             sdk_path=$device_sdk; clang_path=$device_clang; ready=$device_ready
-            triple=arm64-apple-ios15.0; expected_platform_number=2
         else
             sdk_path=$simulator_sdk; clang_path=$simulator_clang; ready=$simulator_ready
-            triple=arm64-apple-ios15.0-simulator; expected_platform_number=7
         fi
+        select_target "$platform"
         this_status=toolchain-unavailable
         if [ "$ready" = yes ]; then
             if [ "$module_set" != core ] && ! prepare_base7_target; then
@@ -1026,12 +1168,13 @@ GAME_CHECK
             [ "$last_rc" -eq 0 ] && [ -x "$target_ranlib" ] || die 'Target ranlib unavailable.'
             # /dev/ptmx and /dev/ptc are deliberately disabled features of this
             # standalone probe, not guessed target filesystem measurements.
+            [ "$build_triplet" != "$target_host" ] || die 'Build and target aliases must differ to force cross compilation before any conftest execution.'
             run_capture "$platform-configure" "$out/$platform" env -u MACOSX_DEPLOYMENT_TARGET -u PYTHONHOME \
                 PYTHON_FOR_BUILD="$build_python" PYTHON_FOR_REGEN="$host_command -B -S" PYTHON_IOS_PLATFORM="$platform" \
                 CC="$clang_path" CPPFLAGS="-target $triple -isysroot $sdk_path" \
                 CFLAGS="-target $triple -isysroot $sdk_path" LDFLAGS="-target $triple -isysroot $sdk_path" \
                 AR="$target_ar" RANLIB="$target_ranlib" \
-                "$src/configure" --build="$build_triplet" --host=aarch64-apple-darwin \
+                "$src/configure" --build="$build_triplet" --host="$target_host" \
                 --without-ensurepip --disable-shared --disable-toolbox-glue --enable-ipv6 \
                 ac_cv_file__dev_ptmx=no ac_cv_file__dev_ptc=no
             this_status=configure-failed
@@ -1052,10 +1195,15 @@ GAME_CHECK
                     fi
                     cp "$evidence/logs/$platform-base7-config-before.log" "$evidence/${module_dir}/$platform-config.before.sha256"
                 fi
-                run_capture "$platform-build-interpreter" "$out/$platform" env EXPECT_PYTHON_PLATFORM="darwin-arm64-$platform" \
+                run_capture "$platform-build-interpreter" "$out/$platform" env EXPECT_PYTHON_PLATFORM="$python_platform" \
                     make -s --no-print-directory -f Makefile -f "$evidence/build-interpreter.mk" ios-probe-build-interpreter
                 this_status=build-interpreter-failed
                 if [ "$last_rc" -eq 0 ]; then
+                    if ! verify_target_abi; then
+                        this_status=abi-config-or-cross-mode-mismatch
+                        if [ "$platform" = iphoneos ]; then device_status=$this_status; else simulator_status=$this_status; fi
+                        continue
+                    fi
                     # Check the public declaration/type and linked SDK symbol.
                     # This target executable is inspected by the linker only.
                     run_capture "$platform-entropy-api-link" "$out/$platform" "$clang_path" \
@@ -1081,11 +1229,11 @@ GAME_CHECK
                             run_capture "$platform-archive-members" "$root" "$target_ar" -t "$archive"
                             [ "$last_rc" -eq 0 ] || die 'Cannot inspect archive members.'
                             run_capture "$platform-archive-architecture" "$root" xcrun lipo -archs "$archive"
-                            [ "$last_rc" -eq 0 ] && [ "$(cat "$evidence/logs/$platform-archive-architecture.log")" = arm64 ] || die 'Archive is not ARM64-only.'
+                            [ "$last_rc" -eq 0 ] && [ "$(cat "$evidence/logs/$platform-archive-architecture.log")" = "$target_arch" ] || die 'Archive does not match the selected architecture.'
                             run_capture "$platform-archive-load-commands" "$root" xcrun otool -l "$archive"
                             [ "$last_rc" -eq 0 ] || die 'Cannot inspect archive load commands.'
                             run_capture "$platform-archive-platform-check" "$out/host" env -u PYTHONHOME PYTHONPATH="$src/Lib" \
-                                "$host_python" -B -S -c 'import re,sys; text=open(sys.argv[1]).read(); members=[x for x in open(sys.argv[2]).read().splitlines() if x and not x.startswith("__.SYMDEF")]; blocks=re.findall(r"cmd LC_BUILD_VERSION\s+(.*?)(?=Load command|\Z)",text,re.S); assert len(blocks)==len(members)>0,(len(blocks),len(members)); assert not re.search(r"cmd LC_VERSION_MIN_",text); expected=int(sys.argv[3]); assert all(re.search(r"platform\s+%s\s"%expected,b) and re.search(r"minos\s+15\.0(?:\.0)?\s",b) for b in blocks); print("arm64-static-platform-ok: %d members"%len(members))' \
+                                "$host_python" -B -S -c 'import re,sys; text=open(sys.argv[1]).read(); members=[x for x in open(sys.argv[2]).read().splitlines() if x and not x.startswith("__.SYMDEF")]; blocks=re.findall(r"cmd LC_BUILD_VERSION\s+(.*?)(?=Load command|\Z)",text,re.S); assert len(blocks)==len(members)>0,(len(blocks),len(members)); assert not re.search(r"cmd LC_VERSION_MIN_",text); expected=int(sys.argv[3]); assert all(re.search(r"platform\s+%s\s"%expected,b) and re.search(r"minos\s+15\.0(?:\.0)?\s",b) for b in blocks); print("selected-static-platform-ok: %d members"%len(members))' \
                                 "$evidence/logs/$platform-archive-load-commands.log" "$evidence/logs/$platform-archive-members.log" "$expected_platform_number"
                             [ "$last_rc" -eq 0 ] || die 'Archive platform/minimum-OS mismatch.'
                             if [ "$module_set" = core ] || verify_base7_archive; then
@@ -1103,14 +1251,23 @@ GAME_CHECK
     done
 fi
 
-if [ "$abi_device" != measured-not-executed ] || [ "$abi_simulator" != measured-not-executed ]; then
+requested_abi_ok=yes
+requested_libraries_ok=yes
+for selected_sdk in "${selected_sdks[@]}"; do
+    if [ "$selected_sdk" = iphoneos ]; then selected_abi=$abi_device; selected_library=$device_status
+    else selected_abi=$abi_simulator; selected_library=$simulator_status; fi
+    [ "$selected_abi" = measured-not-executed ] || requested_abi_ok=no
+    [ "$selected_library" = static-library-verified-not-executed ] || requested_libraries_ok=no
+done
+if [ "$requested_abi_ok" != yes ]; then
     overall=abi-measurement-failed
 elif [ "$upstream_status" != verified ]; then
     overall=upstream-fetch-or-pin-failed
 elif [ "$host_status" != bootstrapped-host-only ]; then
     overall=host-bootstrap-failed
-elif [ "$device_status" = static-library-verified-not-executed ] && [ "$simulator_status" = static-library-verified-not-executed ]; then
-    target_status=both-static-libraries-verified-not-executed
+elif [ "$requested_libraries_ok" = yes ]; then
+    if [ "$target" = both ]; then target_status=both-static-libraries-verified-not-executed
+    else target_status="$target-static-library-verified-not-executed"; fi
     overall=static-libraries-verified-not-executed
     exit 0
 else

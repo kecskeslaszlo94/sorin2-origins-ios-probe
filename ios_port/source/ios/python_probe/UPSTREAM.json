@@ -27,18 +27,18 @@
     },
     {
       "path": "source/ios/python_probe/ios-cross.patch",
-      "sha256": "1603b0492d4b79f9d211a4c61f06ed7c5ac8b24183a88d2e19c50f874a658947",
-      "scope": "ARM64 Darwin cross configure, iOS-only public arc4random_buf entropy adapter, and iOS-only guard for explicitly unavailable system(); host RNG and other targets unchanged.",
+      "sha256": "2d3075d95e268eb49540f73a8f6932feed89b24d04bb1952d445e505a611b9e1",
+      "scope": "ARM64 Darwin and x86_64 iOS Simulator cross configure, iOS-only public arc4random_buf entropy adapter, and iOS-only guard for explicitly unavailable system(); host RNG and other targets unchanged.",
       "files": [
         {
           "path": "configure",
           "before_sha256": "08432c926adad3a61f1f5da2b45883ad13716fce489fe44a1b5725fcf1132217",
-          "after_sha256": "985e77088c4e22ef12bc2391fced306e90ea4d049fcb0e8c4edd72a9fb874728"
+          "after_sha256": "a7a736da2bf95afc8c851870e603c4b4a6d604fba46ab3fa51254da48e0c36b5"
         },
         {
           "path": "configure.ac",
           "before_sha256": "741169e17aa7317c3ba38bd72e89a3b5dba309dcf0e435098db6ee152bf36ed2",
-          "after_sha256": "d651f9c925db82905272159d376c3eeb07b954b125200507fb3e58b465ef4514"
+          "after_sha256": "1c4c436b324b59611cb45444839f68cc1d32f969d40035319459237c3d5e0b0f"
         },
         {
           "path": "Python/random.c",
@@ -59,7 +59,21 @@
     "device": "arm64-apple-ios15.0",
     "simulator": "arm64-apple-ios15.0-simulator"
   },
-  "validation_scope": "Both SDK ABI probes, host bootstrap and target static libraries. No iOS interpreter execution or full extension library validation.",
+  "simulator_targets": {
+    "arm64": {
+      "target_arch": "arm64",
+      "triple": "arm64-apple-ios15.0-simulator",
+      "configure_host": "aarch64-apple-darwin",
+      "python_platform": "darwin-arm64-iphonesimulator"
+    },
+    "x86_64": {
+      "target_arch": "x86_64",
+      "triple": "x86_64-apple-ios15.0-simulator",
+      "configure_host": "x86_64-apple-darwin",
+      "python_platform": "darwin-x86_64-iphonesimulator"
+    }
+  },
+  "validation_scope": "Selected SDK ABI probes, host bootstrap and target static libraries; matching target pyconfig and cross-compilation required. No iOS interpreter execution or full extension library validation.",
   "target_platforms": {
     "device": "darwin-arm64-iphoneos",
     "simulator": "darwin-arm64-iphonesimulator"
