@@ -384,9 +384,21 @@ if [ "$upstream_status" = verified ]; then
         run_capture host-configure "$out/host" env CC="$host_clang" CPPFLAGS="-isysroot $host_sdk" CFLAGS="-isysroot $host_sdk" LDFLAGS="-isysroot $host_sdk" \
             "$src/configure" --without-ensurepip --disable-shared
         if [ "$last_rc" -eq 0 ]; then
-            run_capture host-make "$out/host" make -j2 python Parser/pgen
+            # Configure selects python.exe on case-insensitive macOS volumes.
+            # Ask the generated Makefile for its actual interpreter target.
+            cat > "$out/host/host-executable.mk" <<'MAKE'
+.PHONY: ios-probe-host-executable
+ios-probe-host-executable:
+	@printf '%s\n' '$(BUILDPYTHON)'
+MAKE
+            run_capture host-executable-name "$out/host" make -s --no-print-directory -f Makefile -f host-executable.mk ios-probe-host-executable
+            [ "$last_rc" -eq 0 ] || die 'Cannot read the configured host executable target.'
+            host_executable=$(cat "$evidence/logs/host-executable-name.log")
+            case "$host_executable" in python|python.exe) ;; *) die 'Unexpected configured host executable target.' ;; esac
+            run_capture host-make "$out/host" make -j2 "$host_executable" Parser/pgen
             if [ "$last_rc" -eq 0 ]; then
-                host_python="$out/host/python"
+                host_python="$out/host/$host_executable"
+                [ -f "$host_python" ] && [ -x "$host_python" ] && [ ! -L "$host_python" ] || die 'Configured host executable is not a regular executable file.'
                 run_capture host-smoke "$out/host" env -u PYTHONHOME -u PYTHONSTARTUP PYTHONPATH="$src/Lib" \
                     "$host_python" -B -S -c 'import sys, codecs, encodings; assert sys.version_info[:3] == (2,7,18); assert codecs.decode("\xc5\x91", "utf-8") == u"\u0151"; print(sys.version); print("host-codecs-ok")'
                 if [ "$last_rc" -eq 0 ]; then host_status=bootstrapped-host-only; else host_status=smoke-failed; fi
