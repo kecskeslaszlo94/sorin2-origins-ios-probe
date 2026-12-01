@@ -41,7 +41,7 @@ CRITICAL={
 SDK='iphoneos' if TARGET=='device' else 'iphonesimulator'
 PLATFORM=2 if TARGET=='device' else 7
 TRIPLE='arm64-apple-ios18.0'+('' if TARGET=='device' else '-simulator')
-EXPECTED_HOST='x86_64' if TARGET=='device' else 'arm64'
+EXPECTED_HOST='x86_64'
 STOP=ROOT/'work/20261201_port_progress/OVERNIGHT_STOP_20261201.json'
 OUT=ROOT/'build/cryptopp_probe'/RUN_ID
 for path in (ROOT/'build',OUT.parent,OUT):

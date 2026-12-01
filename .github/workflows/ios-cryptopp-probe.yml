@@ -2,6 +2,16 @@ name: Public Crypto++ 8.2 iOS static compile and link probe
 
 on:
   workflow_dispatch:
+    inputs:
+      target:
+        description: Build both targets or only the missing target
+        required: false
+        default: both
+        type: choice
+        options:
+          - both
+          - device
+          - simulator
 
 permissions:
   contents: read
@@ -12,12 +22,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - target: device
-            runner: macos-26-intel
-          - target: simulator
-            runner: macos-26
-    runs-on: ${{ matrix.runner }}
+        target: ${{ fromJSON(inputs.target == 'device' && '["device"]' || inputs.target == 'simulator' && '["simulator"]' || '["device","simulator"]') }}
+    runs-on: macos-26-intel
     timeout-minutes: 20
     env:
       TARGET: ${{ matrix.target }}
