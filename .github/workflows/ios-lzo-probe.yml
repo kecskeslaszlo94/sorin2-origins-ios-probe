@@ -1,0 +1,42 @@
+name: Public LZO1X iOS static compile and link probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lzo1x:
+    if: ${{ github.event.repository.private == false }}
+    runs-on: macos-26-intel
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ios_port
+        shell: bash
+    steps:
+      - name: Checkout own public probe
+        id: checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Compile and link both ARM64 SDK targets without execution
+        run: bash tools/ios/build_lzo_probe.sh --run-id "ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+      - name: Verify curated evidence
+        if: ${{ always() && !cancelled() && steps.checkout.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          evidence="build/lzo_probe/ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/publish"
+          test -f "$evidence/ARTIFACTS.sha256"
+          (cd "$evidence" && shasum -a 256 -c ARTIFACTS.sha256)
+          cat "$evidence/BUILD_RECEIPT.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload public source and compile/link evidence
+        if: ${{ always() && !cancelled() && steps.checkout.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: origins-lzo1x-compile-link-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ios_port/build/lzo_probe/ci-${{ github.run_id }}-${{ github.run_attempt }}/publish/
+          retention-days: 1
+          if-no-files-found: error

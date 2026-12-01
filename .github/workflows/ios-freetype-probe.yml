@@ -1,0 +1,54 @@
+name: FreeType 2.13.3 iOS static and API link probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  freetype:
+    if: ${{ github.event.repository.private == false }}
+    runs-on: macos-26-intel
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ios_port
+        shell: bash
+    steps:
+      - name: Checkout own public probe source
+        id: checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Inspect existing Intel Apple build tools
+        run: |
+          set -euo pipefail
+          test "$(uname -s)" = Darwin
+          test "$(uname -m)" = x86_64
+          for tool in python3 git cmake ninja xcrun; do command -v "$tool"; done
+          xcodebuild -version
+          cmake --version
+          ninja --version
+      - name: Build both static libraries and link API probes without execution
+        id: probe
+        run: |
+          set -euo pipefail
+          bash tools/ios/build_freetype_probe.sh --run-id "ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+      - name: Verify curated artifact hashes
+        if: ${{ always() && !cancelled() && steps.checkout.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          evidence="build/native_deps_probe/ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/freetype/publish"
+          test -f "$evidence/ARTIFACTS.sha256"
+          (cd "$evidence" && shasum -a 256 -c ARTIFACTS.sha256)
+          cat "$evidence/RECEIPT.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload only curated libraries, headers, licenses and diagnostics
+        if: ${{ always() && !cancelled() && steps.checkout.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: freetype2133-ios-static-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ios_port/build/native_deps_probe/ci-${{ github.run_id }}-${{ github.run_attempt }}/freetype/publish/
+          retention-days: 1
+          if-no-files-found: error
