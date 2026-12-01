@@ -2,13 +2,29 @@ name: Candidate ANGLE iOS framework build gate
 
 on:
   workflow_dispatch:
+    inputs:
+      target:
+        description: Framework target (each target gets a separate 60-minute job)
+        required: true
+        default: device
+        type: choice
+        options:
+          - device
+          - simulator
+          - both
 
 permissions:
   contents: read
 
 jobs:
   angle-framework-candidate:
+    name: ANGLE ${{ matrix.platform }} frameworks
     if: ${{ github.event.repository.private == false }}
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        platform: ${{ fromJSON(inputs.target == 'both' && '["device", "simulator"]' || inputs.target == 'simulator' && '["simulator"]' || '["device"]') }}
     runs-on: macos-26-intel
     timeout-minutes: 60
     env:
@@ -97,40 +113,21 @@ jobs:
           } 2>&1 | tee "$evidence/dependencies.log"
           printf '%s\n' "$checkout/depot_tools" >> "$GITHUB_PATH"
 
-      - name: Attempt unsigned ARM64 simulator frameworks
-        id: simulator
+      - name: Attempt unsigned ARM64 ${{ matrix.platform }} frameworks
+        id: framework
         run: |
           set -euo pipefail
-          bash tools/ios/build_graphics_probe.sh simulator \
+          bash tools/ios/build_graphics_probe.sh '${{ matrix.platform }}' \
             --angle-root "$PWD/work/20261108_graphics_probe/ci-upstream/angle" \
             --date '${{ steps.preflight.outputs.build_date }}' \
-            2>&1 | tee work/20261108_graphics_probe/ci-evidence/simulator-entry.log
+            2>&1 | tee work/20261108_graphics_probe/ci-evidence/${{ matrix.platform }}-entry.log
 
-      - name: Attempt unsigned ARM64 device frameworks independently
-        id: device
-        if: ${{ always() && !cancelled() && steps.dependencies.outcome == 'success' }}
-        run: |
-          set -euo pipefail
-          bash tools/ios/build_graphics_probe.sh device \
-            --angle-root "$PWD/work/20261108_graphics_probe/ci-upstream/angle" \
-            --date '${{ steps.preflight.outputs.build_date }}' \
-            2>&1 | tee work/20261108_graphics_probe/ci-evidence/device-entry.log
-
-      - name: Upload successful simulator framework candidate
-        if: ${{ always() && steps.simulator.outcome == 'success' }}
+      - name: Upload successful ${{ matrix.platform }} framework candidate
+        if: ${{ always() && steps.framework.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: angle-simulator-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ios_port/build/*_graphics_probe/simulator/artifacts/*.tar.gz
-          if-no-files-found: error
-          retention-days: 1
-
-      - name: Upload successful device framework candidate
-        if: ${{ always() && steps.device.outcome == 'success' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: angle-device-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ios_port/build/*_graphics_probe/device/artifacts/*.tar.gz
+          name: angle-${{ matrix.platform }}-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ios_port/build/*_graphics_probe/${{ matrix.platform }}/artifacts/*.tar.gz
           if-no-files-found: error
           retention-days: 1
 
@@ -138,7 +135,7 @@ jobs:
         if: ${{ always() && steps.checkout.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: angle-build-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          name: angle-build-evidence-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ios_port/work/20261108_graphics_probe/ci-evidence/*.log
             ios_port/build/*_graphics_probe/*/BUILD_RECEIPT.txt
