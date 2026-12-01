@@ -232,7 +232,7 @@ jobs:
 
       - name: Boot own simulator, install, launch and capture screenshot
         id: run
-        timeout-minutes: 7
+        timeout-minutes: 12
         env:
           VERIFIED_MODULE_SET: ${{ steps.python_evidence.outputs.module_set }}
         run: |

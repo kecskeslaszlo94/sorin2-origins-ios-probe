@@ -6,7 +6,7 @@ Az ARM64 iPhone- és szimulátorapp fordítása és külön artifactellenőrzés
 
 Az app egyszer indítja az interpretert, saját C++ modullal és Unicode-ellenőrzéssel dolgozik, majd `Py_Finalize`-t hív. Bundle ID: `eu.sorin2.origins.pythonprobe`; minimum iOS15. A core/base7/game_boot mód ugyanazt a próbaappot frissíti, nem három külön alkalmazást telepít. Játékforrást és játékadatot nem tartalmaz.
 
-Az új opcionális `--simulator-arch x86_64` út saját x86_64 libraryt, pyconfigot és hiteles mért ABI-evidenciát követel; az alap ARM64 és a készülékes ARM64 út megmarad. Az Intel Apple-build/runtime ellenőrzése külön, még nyitott kapu. A script nem telepít vagy futtat appot.
+Az új opcionális `--simulator-arch x86_64` út saját x86_64 libraryt, pyconfigot és hiteles mért ABI-evidenciát követel; az alap ARM64 és a készülékes ARM64 út megmarad. Az Intel Apple-build és artifactellenőrzés sikeres; a tényleges iOS-szimulátoros futás külön, még nyitott kapu. A script nem telepít vagy futtat appot.
 
 A szimulátoros futtató külön ellenőrzi a forrás-runhoz és tar-hashhez kötött app-evidenciát, az architektúrát és a pontos Lib-allowlistet. Egy indítás és tulajdonoshoz kötött takarítás után is külön kell értékelni a tényleges appképet/eredményt. Egy build vagy screenshot-létrehozás nem interpreter-PASS.
 

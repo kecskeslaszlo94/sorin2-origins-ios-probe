@@ -66,7 +66,7 @@ else
     trap 'exit 129' HUP
 fi
 python3 - "$mode" "$root" "$kind" "$archive" "$digest" "$output" "$token" "$simulator_arch" "$module_set" "$python_evidence" <<'PY_SIMULATOR'
-import hashlib, json, os, pathlib, plistlib, re, shutil, struct, subprocess, sys, tarfile, time, uuid
+import hashlib, json, math, os, pathlib, plistlib, re, shutil, struct, subprocess, sys, tarfile, time, uuid
 
 mode, root, kind, archive, expected, output, token, simulator_arch, module_set, python_evidence = sys.argv[1:]
 root = pathlib.Path(root).resolve()
@@ -83,6 +83,14 @@ if any(c in str(out) for c in '\r\n'):
 if subprocess.check_output(['uname', '-s'], text=True).strip() != 'Darwin':
     raise SystemExit('Requires macOS; no simulator action attempted')
 deadline = time.monotonic() + 240
+cold_profile = mode == 'run' and simulator_arch == 'x86_64'
+started_monotonic = time.monotonic()
+started_unix = time.time()
+total_deadline = None
+cleanup_deadline = None
+if cold_profile:
+    deadline = started_monotonic + 540
+    total_deadline = started_monotonic + 600
 if mode == 'run' and simulator_arch == 'x86_64':
     if kind != 'python' or subprocess.check_output(['uname','-m'],text=True).strip() != 'x86_64':
         raise SystemExit('x86_64 runtime is Python-only on an Intel host')
@@ -103,9 +111,12 @@ def evidence_hashes():
     (out/'EVIDENCE.sha256').write_text(''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n' for p in files))
 
 def run(label, args, timeout=30, check=True, cleanup=False, output_filter=None):
-    limit = timeout if cleanup else min(timeout, max(0.1, deadline-time.monotonic()))
+    end = cleanup_deadline if cleanup else deadline
+    limit = timeout if cleanup and end is None else min(timeout, max(0, end-time.monotonic()))
     started = time.time()
     try:
+        if limit <= 0:
+            raise subprocess.TimeoutExpired(args, 0, output='', stderr='Shared deadline exhausted; no process started.')
         p = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                            text=True, timeout=limit)
         code, stdout, stderr = p.returncode, p.stdout, p.stderr
@@ -131,43 +142,142 @@ def devices(data):
     return [(runtime, d) for runtime, entries in data['devices'].items() for d in entries]
 
 if mode == 'cleanup':
-    if not out.exists() or not (out/'OWNER.json').exists():
+    if not out.exists(): raise SystemExit(0)
+    result={'status':'unverified','deleted_and_absent':False,'other_simulators_touched':False}
+    can_write=True
+    try:
+        owner=json.loads((out/'OWNER.json').read_text())
+        if token and owner.get('token')!=token:
+            can_write=False  # Not this invocation's output: do not overwrite it.
+            raise SystemExit(0)
+        if not re.fullmatch(r'OriginsProbe-(graphics|python)-[0-9a-f-]{36}',owner['name']):
+            raise RuntimeError('Invalid ownership name')
+        if owner.get('output',str(out))!=str(out): raise RuntimeError('Ownership output binding mismatch')
+        if not isinstance(owner.get('initial_udids'),list): raise RuntimeError('Missing initial exclusion list')
+        udid=owner.get('udid')
+        if udid and (not re.fullmatch(r'[0-9A-Fa-f-]{36}',udid) or udid in owner['initial_udids']):
+            raise RuntimeError('Invalid or pre-existing own UUID')
+        identity={key:owner.get(key) for key in ('token','name','runtime','device_type','udid','initial_udids','architecture','budget_sha256')}
+        identity['output']=str(out)
+        binding=hashlib.sha256(json.dumps(identity,sort_keys=True).encode()).hexdigest()
+        result.update(own_udid=udid,owner_binding=binding)
+        is_cold=owner.get('architecture')=='x86_64'
+        budget=None
+        if is_cold:
+            budget_path=out/'BUDGET.json'
+            if budget_path.is_symlink() or hashlib.sha256(budget_path.read_bytes()).hexdigest()!=owner.get('budget_sha256'):
+                raise RuntimeError('Cold boot budget hash mismatch')
+            budget=json.loads(budget_path.read_text())
+            if any(budget.get(k)!=v for k,v in {'schema':1,'profile':'python-x86-coldboot','architecture':'x86_64',
+                   'output':str(out),'owner_token':owner['token'],'main_seconds':540,'total_seconds':600,'cleanup_seconds':60,
+                   'monotonic_clock':time.get_clock_info('monotonic').implementation}.items()):
+                raise RuntimeError('Cold boot budget binding mismatch')
+            for key in ('started_monotonic','main_deadline','total_deadline','started_unix'):
+                if type(budget.get(key)) not in (int,float) or not math.isfinite(budget[key]):
+                    raise RuntimeError('Invalid budget clock value')
+            start=budget['started_monotonic']
+            if (not math.isclose(budget['main_deadline'],start+540,rel_tol=0,abs_tol=1e-6) or
+                not math.isclose(budget['total_deadline'],start+600,rel_tol=0,abs_tol=1e-6) or time.monotonic()<start):
+                raise RuntimeError('Budget clock/deadline mismatch')
+            total_deadline=budget['total_deadline']
+        # A previous verified absence is reusable even after the time budget.
+        previous_path=out/'CLEANUP.json'
+        if previous_path.is_file() and not previous_path.is_symlink() and udid:
+            previous=json.loads(previous_path.read_text())
+            snapshot=previous.get('absence_snapshot')
+            if (previous.get('status')=='verified-absent' and previous.get('deleted_and_absent') is True and
+                previous.get('owner_binding')==binding and snapshot in ('cleanup-list-before.stdout.log','cleanup-list-after.stdout.log')):
+                path=out/snapshot
+                if (path.is_file() and not path.is_symlink() and hashlib.sha256(path.read_bytes()).hexdigest()==previous.get('absence_snapshot_sha256') and
+                    all(d['udid']!=udid for _,d in devices(json.loads(path.read_text())))):
+                    result.update(status='verified-absent',deleted_and_absent=True,reused_verified_absence=True,
+                                  absence_snapshot=snapshot,absence_snapshot_sha256=previous['absence_snapshot_sha256'])
+                    raise SystemExit(0)
+        if is_cold:
+            cleanup_path=out/'CLEANUP_BUDGET.json'
+            if cleanup_path.exists():
+                if cleanup_path.is_symlink(): raise RuntimeError('Symlinked cleanup budget')
+                saved=json.loads(cleanup_path.read_text())
+                if saved.get('owner_binding')!=binding or saved.get('budget_sha256')!=owner['budget_sha256']:
+                    raise RuntimeError('Cleanup budget binding mismatch')
+                start=saved.get('started_monotonic'); end=saved.get('deadline')
+                if (type(start) not in (int,float) or type(end) not in (int,float) or
+                    not math.isfinite(start) or not math.isfinite(end) or start<budget['started_monotonic'] or
+                    time.monotonic()<start or not math.isclose(end,min(total_deadline,start+60),rel_tol=0,abs_tol=1e-6)):
+                    raise RuntimeError('Invalid persisted cleanup deadline')
+                cleanup_deadline=end
+            else:
+                start=time.monotonic();cleanup_deadline=min(total_deadline,start+60)
+                write('CLEANUP_BUDGET.json',{'owner_binding':binding,'budget_sha256':owner['budget_sha256'],
+                                          'started_monotonic':start,'deadline':cleanup_deadline})
+            result.update(cleanup_deadline=cleanup_deadline,total_deadline=total_deadline)
+            if time.monotonic()>=cleanup_deadline: raise RuntimeError('Persisted cleanup budget exhausted; no process started')
+        code,raw=run('cleanup-list-before',['xcrun','simctl','list','devices','--json'],10,False,True)
+        candidate=None; snapshot_name='cleanup-list-before.stdout.log'
+        if code==0:
+            current=devices(json.loads(raw))
+            matches=[(r,d) for r,d in current if d.get('name')==owner['name'] and r==owner['runtime'] and d['udid'] not in owner['initial_udids']]
+            if udid: matches=[(r,d) for r,d in matches if d['udid']==udid]
+            if len(matches)>1: raise RuntimeError('Ambiguous own simulator; refusing cleanup')
+            if matches:
+                _,candidate=matches[0];udid=candidate['udid']
+            elif udid and any(d['udid']==udid for _,d in current):
+                raise RuntimeError('Own UUID metadata mismatch; refusing cleanup')
+            elif not udid:
+                raise RuntimeError('No verified own UUID')
+        elif code==124:
+            # Only a successfully verified, hash-bound creation snapshot permits
+            # this fallback. Never infer ownership from a name or boot timeout.
+            proof_path=out/'CREATED_OWNERSHIP.json'; snapshot=out/'created-ownership.stdout.log'
+            if (not udid or owner.get('output')!=str(out) or not owner.get('token') or
+                proof_path.is_symlink() or snapshot.is_symlink() or
+                hashlib.sha256(proof_path.read_bytes()).hexdigest()!=owner.get('ownership_proof_sha256')):
+                raise RuntimeError('Fresh list timed out and no verified ownership proof')
+            proof=json.loads(proof_path.read_text())
+            if proof.get('status')!='verified' or proof.get('identity')!=identity or proof.get('snapshot_sha256')!=hashlib.sha256(snapshot.read_bytes()).hexdigest():
+                raise RuntimeError('Creation ownership proof binding mismatch')
+            old=devices(json.loads(snapshot.read_text()))
+            matches=[d for r,d in old if r==owner['runtime'] and d.get('name')==owner['name'] and d.get('udid')==udid]
+            if len(matches)!=1 or sum(d.get('udid')==udid for _,d in old)!=1:
+                raise RuntimeError('Creation snapshot does not uniquely own this UUID')
+            candidate=matches[0];result['fallback']='verified-created-snapshot'
+        else:
+            raise RuntimeError('Fresh ownership list failed; no fallback for non-timeout errors')
+        result['own_udid']=udid
+        if candidate is not None:
+            if not re.fullmatch(r'[0-9A-Fa-f-]{36}',udid) or udid in owner['initial_udids']:
+                raise RuntimeError('Refusing to touch pre-existing/invalid UUID')
+            if candidate.get('state')!='Shutdown' or code==124:
+                run('cleanup-shutdown',['xcrun','simctl','shutdown',udid],15,False,True)
+            run('cleanup-delete',['xcrun','simctl','delete',udid],15,False,True)
+            code,raw=run('cleanup-list-after',['xcrun','simctl','list','devices','--json'],10,False,True)
+            snapshot_name='cleanup-list-after.stdout.log'
+            if code: raise RuntimeError('Cleanup absence unverified: final list failed or timed out')
+            current=devices(json.loads(raw))
+        gone=all(d['udid']!=udid for _,d in current)
+        if not gone: raise RuntimeError('Own simulator still exists after cleanup')
+        result.update(status='verified-absent',deleted_and_absent=True,absence_snapshot=snapshot_name,
+                      absence_snapshot_sha256=hashlib.sha256((out/snapshot_name).read_bytes()).hexdigest())
         raise SystemExit(0)
-    owner = json.loads((out/'OWNER.json').read_text())
-    if token and owner.get('token') != token:
-        raise SystemExit(0)  # This invocation did not create the existing output.
-    if not re.fullmatch(r'OriginsProbe-(graphics|python)-[0-9a-f-]{36}', owner['name']):
-        raise SystemExit('Invalid ownership record')
-    code, raw = run('cleanup-list-before', ['xcrun','simctl','list','devices','--json'], 10, False, True)
-    if code: raise SystemExit('Cannot verify simulator ownership for cleanup')
-    current = devices(json.loads(raw))
-    matches = [(r,d) for r,d in current if d.get('name') == owner['name']
-               and r == owner['runtime'] and d['udid'] not in owner['initial_udids']]
-    if owner.get('udid'):
-        matches = [(r,d) for r,d in matches if d['udid'] == owner['udid']]
-    if len(matches) > 1: raise SystemExit('Ambiguous own simulator; refusing cleanup')
-    if matches:
-        _, d = matches[0]
-        udid = d['udid']
-        if not re.fullmatch(r'[0-9A-Fa-f-]{36}', udid): raise SystemExit('Invalid own UDID')
-        if d.get('state') != 'Shutdown':
-            run('cleanup-shutdown', ['xcrun','simctl','shutdown',udid], 15, False, True)
-        run('cleanup-delete', ['xcrun','simctl','delete',udid], 15, False, True)
-        _, raw = run('cleanup-list-after', ['xcrun','simctl','list','devices','--json'], 10, True, True)
-        gone = all(x['udid'] != udid for _,x in devices(json.loads(raw)))
-    else:
-        udid = owner.get('udid')
-        gone = not udid or all(x['udid'] != udid for _,x in current)
-    write('CLEANUP.json', {'own_udid':udid, 'deleted_and_absent':gone,
-                           'other_simulators_touched':False})
-    evidence_hashes()
-    if not gone: raise SystemExit('Own simulator still exists after cleanup')
-    raise SystemExit(0)
+    except Exception as error:
+        result['error']=str(error)
+        raise SystemExit(1)
+    finally:
+        if can_write:
+            write('CLEANUP.json',result)
+            evidence_hashes()
 
 if out.exists(): raise SystemExit('Output exists; preserve it and use a new directory')
 out.mkdir(parents=True)
+if cold_profile:
+    write('BUDGET.json',{'schema':1,'profile':'python-x86-coldboot','architecture':'x86_64',
+          'output':str(out),'owner_token':token,'main_seconds':540,'total_seconds':600,'cleanup_seconds':60,
+          'started_monotonic':started_monotonic,'started_unix':started_unix,
+          'main_deadline':deadline,'total_deadline':total_deadline,
+          'monotonic_clock':time.get_clock_info('monotonic').implementation})
 receipt = {'kind':kind, 'status':'incomplete', 'functional_pass':None,
-           'screenshot_is_functional_proof':False, 'runtime_limit_seconds':240,
+           'screenshot_is_functional_proof':False, 'runtime_limit_seconds':600 if cold_profile else 240,
+           'main_limit_seconds':540 if cold_profile else 240,
            'architecture':simulator_arch,'module_set':module_set if kind=='python' else None}
 try:
     source = root/'tools/ios/run_simulator_app_probe.sh'
@@ -333,7 +443,9 @@ try:
                             'developer_dir_override':os.environ.get('DEVELOPER_DIR'),
                             'xcode_version':xcode_version.strip(),
                             'simctl_path':simctl_path.strip(),
-                            'main_budget_seconds':240,'first_inventory_limit_seconds':120})
+                            'main_budget_seconds':540 if cold_profile else 240,
+                            'total_budget_seconds':600 if cold_profile else None,
+                            'first_inventory_limit_seconds':120})
     # One first call, with more of the existing deadline available for startup.
     # A slow CoreSimulator initialization is a hypothesis, not a proven cause.
     code,raw=run('inventory',['xcrun','simctl','list','--json'],120,False)
@@ -370,7 +482,9 @@ try:
     _,_,runtime,device=max(pairs,key=lambda x:(x[0],x[1]))
     owner={'token':token,'name':'OriginsProbe-'+kind+'-'+str(uuid.uuid4()),
            'runtime':runtime['identifier'],'device_type':device['identifier'],
-           'initial_udids':[d['udid'] for _,d in devices(inv)],'udid':None}
+           'initial_udids':[d['udid'] for _,d in devices(inv)],'udid':None,
+           'output':str(out),'architecture':simulator_arch,
+           'budget_sha256':hashlib.sha256((out/'BUDGET.json').read_bytes()).hexdigest() if cold_profile else None}
     write('OWNER.json',owner)
     _,raw=run('create',['xcrun','simctl','create',owner['name'],owner['device_type'],owner['runtime']],20)
     udid=raw.strip()
@@ -381,8 +495,14 @@ try:
     matching=[d for r,d in devices(json.loads(raw)) if r==owner['runtime']
               and d.get('udid')==udid and d.get('name')==owner['name']]
     if len(matching)!=1: raise RuntimeError('Created simulator ownership could not be verified')
+    identity={key:owner.get(key) for key in ('token','name','runtime','device_type','udid','initial_udids','architecture','budget_sha256')}
+    identity['output']=str(out)
+    write('CREATED_OWNERSHIP.json',{'status':'verified','identity':identity,
+          'snapshot_sha256':hashlib.sha256((out/'created-ownership.stdout.log').read_bytes()).hexdigest()})
+    owner['ownership_proof_sha256']=hashlib.sha256((out/'CREATED_OWNERSHIP.json').read_bytes()).hexdigest()
+    write('OWNER.json',owner)
     run('boot',['xcrun','simctl','boot',udid],20)
-    run('bootstatus',['xcrun','simctl','bootstatus',udid,'-b'],150)
+    run('bootstatus',['xcrun','simctl','bootstatus',udid,'-b'],420 if cold_profile else 150)
     run('install',['xcrun','simctl','install',udid,str(app)],45)
     launch_code,launch=run('launch',['xcrun','simctl','launch',udid,bundle],20,False)
     match=re.search(re.escape(bundle)+r':\s*([1-9][0-9]*)',launch)
@@ -408,6 +528,15 @@ try:
                    screenshot_dimensions=struct.unpack_from('>2I',png,16))
 except Exception as error:
     receipt.update(status='failed',error=str(error))
+    if cold_profile and deadline-time.monotonic()>0:
+        try:
+            status,_=run('failure-process-state',['ps','-axo','pid,ppid,stat,etime,wchan,comm'],
+                         min(15,deadline-time.monotonic()),False,
+                         output_filter=r'CoreSimulator|simdiskimaged|simctl|LaunchServices|lsd')
+            write('FAILURE_DIAGNOSTICS.json',{'exit_code':status,'maximum_seconds':15,
+                  'remaining_main_seconds':max(0,deadline-time.monotonic()),'process_arguments_collected':False})
+        except Exception as diagnostic_error:
+            receipt['diagnostic_error']=str(diagnostic_error)
     raise
 finally:
     write('RUNTIME.json',receipt)
