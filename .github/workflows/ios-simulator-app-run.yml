@@ -1,0 +1,160 @@
+name: Own simulator app launch and screenshot
+
+on:
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: Previously verified own app
+        required: true
+        type: choice
+        options: [graphics, python]
+      app_run:
+        description: Successful same-repository app build run ID
+        required: true
+        type: string
+      attempt:
+        description: Exact source run attempt
+        required: true
+        default: '1'
+        type: string
+      archive_sha256:
+        description: Independently verified app tar.gz SHA256
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  simulator:
+    if: ${{ github.event.repository.private == false }}
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      KIND: ${{ inputs.kind }}
+      APP_RUN: ${{ inputs.app_run }}
+      APP_ATTEMPT: ${{ inputs.attempt }}
+      ARCHIVE_SHA256: ${{ inputs.archive_sha256 }}
+      REPOSITORY: ${{ github.repository }}
+      BASE: work/20261201_port_progress/simulator_runtime/ci-${{ github.run_id }}-${{ github.run_attempt }}
+    defaults:
+      run:
+        working-directory: ios_port
+        shell: bash
+    steps:
+      - name: Checkout own public runtime runner
+        id: checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Validate source run and exact same-repository artifact
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case "$KIND" in graphics|python) ;; *) exit 1 ;; esac
+          [[ "$APP_RUN" =~ ^[1-9][0-9]*$ ]]
+          [[ "$APP_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          [[ "$ARCHIVE_SHA256" =~ ^[[:xdigit:]]{64}$ ]]
+          [[ "$REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]
+          test "$(uname -s)" = Darwin
+          test "$(uname -m)" = arm64
+          test ! -e "$BASE"
+          mkdir -p "$BASE/source" "$BASE/download"
+          gh api "repos/$REPOSITORY/actions/runs/$APP_RUN/attempts/$APP_ATTEMPT" > "$BASE/source-run.raw.json"
+          gh api --paginate --slurp "repos/$REPOSITORY/actions/runs/$APP_RUN/artifacts?per_page=100" > "$BASE/artifacts.raw.json"
+          python3 - <<'PY'
+          import json, os, pathlib, re
+          base=pathlib.Path(os.environ['BASE']); repo=os.environ['REPOSITORY']
+          run=json.loads((base/'source-run.raw.json').read_text())
+          expected='origins-'+os.environ['KIND']+'-app-simulator-unsigned-'+os.environ['APP_RUN']+'-'+os.environ['APP_ATTEMPT']
+          required={'id':int(os.environ['APP_RUN']),'run_attempt':int(os.environ['APP_ATTEMPT']),
+                    'status':'completed','conclusion':'success','event':'workflow_dispatch',
+                    'path':'.github/workflows/ios-'+os.environ['KIND']+'-app-probe.yml'}
+          for key,value in required.items():
+              if run.get(key)!=value: raise SystemExit('Source run mismatch: '+key)
+          for key in ('repository','head_repository'):
+              if run.get(key,{}).get('full_name')!=repo or run[key].get('private') is not False:
+                  raise SystemExit('Only this public repository is accepted')
+          artifacts=[a for page in json.loads((base/'artifacts.raw.json').read_text()) for a in page['artifacts']]
+          matches=[a for a in artifacts if a['name']==expected]
+          if len(matches)!=1 or matches[0]['expired']: raise SystemExit('Exact available artifact required')
+          item=matches[0]
+          if not isinstance(item['id'],int) or item['size_in_bytes']>256*1024*1024: raise SystemExit('Invalid or oversized artifact')
+          if item.get('workflow_run',{}).get('id')!=int(os.environ['APP_RUN']): raise SystemExit('Artifact run mismatch')
+          if item.get('workflow_run',{}).get('head_sha')!=run['head_sha']: raise SystemExit('Artifact commit mismatch')
+          digest=item.get('digest','')
+          if not re.fullmatch(r'sha256:[0-9a-f]{64}',digest): raise SystemExit('GitHub artifact digest required')
+          selected={**required,'repository':repo,'head_sha':run['head_sha'],'artifact_name':expected,
+                    'artifact_id':item['id'],'zip_digest':digest,'app_tar_sha256':os.environ['ARCHIVE_SHA256'].lower()}
+          (base/'source/SELECTION.json').write_text(json.dumps(selected,indent=2)+'\n')
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f: f.write('artifact_id='+str(item['id'])+'\n')
+          PY
+
+      - name: Download and verify only the selected app archive
+        id: archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.source.outputs.artifact_id }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "$BASE/download/artifact.zip"
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, shutil, stat, zipfile
+          base=pathlib.Path(os.environ['BASE']); selected=json.loads((base/'source/SELECTION.json').read_text())
+          package=base/'download/artifact.zip'
+          if hashlib.sha256(package.read_bytes()).hexdigest()!=selected['zip_digest'].split(':')[1]: raise SystemExit('ZIP digest mismatch')
+          stem='OriginsGraphicsProbe' if os.environ['KIND']=='graphics' else 'OriginsPythonProbe'
+          expected=stem+'-simulator-arm64-unsigned.app.tar.gz'
+          with zipfile.ZipFile(package) as z:
+              members=z.infolist(); seen=set(); files=[]
+              if len(members)>512: raise SystemExit('Too many ZIP members')
+              for entry in members:
+                  p=pathlib.PurePosixPath(entry.filename)
+                  if p.is_absolute() or '..' in p.parts or '\\' in entry.filename or entry.filename in seen:
+                      raise SystemExit('Unsafe or duplicate ZIP path')
+                  seen.add(entry.filename)
+                  if stat.S_ISLNK(entry.external_attr>>16): raise SystemExit('ZIP symlink forbidden')
+                  if entry.is_dir(): continue
+                  if p.name!=expected or entry.file_size>256*1024*1024: raise SystemExit('Unexpected ZIP file')
+                  files.append(entry)
+              if len(files)!=1: raise SystemExit('Exactly one app tar is required')
+              dest=base/'download/app.tar.gz'
+              with z.open(files[0]) as src,dest.open('wb') as dst: shutil.copyfileobj(src,dst)
+          if hashlib.sha256(dest.read_bytes()).hexdigest()!=selected['app_tar_sha256']: raise SystemExit('App tar digest mismatch')
+          print('Same-repository app archive and independent SHA256 verified.')
+          PY
+
+      - name: Boot own simulator, install, launch and capture screenshot
+        id: run
+        timeout-minutes: 7
+        run: |
+          set -euo pipefail
+          bash tools/ios/run_simulator_app_probe.sh "$KIND" --archive "$BASE/download/app.tar.gz" \
+            --sha256 "$ARCHIVE_SHA256" --output "$PWD/$BASE/runtime"
+
+      - name: Ensure only this run's simulator is removed
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          bash tools/ios/run_simulator_app_probe.sh --cleanup-only "$PWD/$BASE/runtime"
+
+      - name: Preserve screenshot and bounded execution evidence
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: simulator-${{ inputs.kind }}-runtime-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ios_port/work/20261201_port_progress/simulator_runtime/ci-*/source/*.json
+            ios_port/work/20261201_port_progress/simulator_runtime/ci-*/runtime/*.json
+            ios_port/work/20261201_port_progress/simulator_runtime/ci-*/runtime/*.jsonl
+            ios_port/work/20261201_port_progress/simulator_runtime/ci-*/runtime/*.log
+            ios_port/work/20261201_port_progress/simulator_runtime/ci-*/runtime/*.sha256
+            ios_port/work/20261201_port_progress/simulator_runtime/ci-*/runtime/screenshot.png
+          if-no-files-found: ignore
+          retention-days: 1
