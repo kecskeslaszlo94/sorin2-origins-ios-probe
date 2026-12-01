@@ -194,19 +194,34 @@ try:
         if not zlib.is_file() or not (zinclude/'zlib.h').is_file():
             raise RuntimeError('Missing SDK zlib input')
         build, stage = out / sdk_name / 'build', out / sdk_name / 'stage'
+        target = pub / sdk_name
+        target.mkdir()
         flags = ['-DCMAKE_SYSTEM_NAME=iOS', '-DCMAKE_OSX_SYSROOT='+str(sdk), '-DCMAKE_OSX_ARCHITECTURES=arm64',
                  '-DCMAKE_OSX_DEPLOYMENT_TARGET=18.0', '-DCMAKE_C_COMPILER='+clang, '-DCMAKE_BUILD_TYPE=Release',
-                 '-DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY', '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON',
-                 '-DBUILD_SHARED_LIBS=OFF', '-DBUILD_FRAMEWORK=OFF', '-DCMAKE_POSITION_INDEPENDENT_CODE=ON',
-                 '-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF', '-DCMAKE_INSTALL_LIBDIR=lib',
-                 '-DCMAKE_INSTALL_INCLUDEDIR=include', '-DFT_DISABLE_ZLIB=OFF', '-DFT_REQUIRE_ZLIB=ON',
-                 '-DFT_DISABLE_BZIP2=ON', '-DFT_DISABLE_PNG=ON', '-DFT_DISABLE_HARFBUZZ=ON', '-DFT_DISABLE_BROTLI=ON',
+                 '-DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY', '-DCMAKE_EXPORT_COMPILE_COMMANDS:BOOL=ON',
+                 '-DBUILD_SHARED_LIBS:BOOL=OFF', '-DBUILD_FRAMEWORK:BOOL=OFF', '-DCMAKE_POSITION_INDEPENDENT_CODE:BOOL=ON',
+                 '-DCMAKE_INTERPROCEDURAL_OPTIMIZATION:BOOL=OFF', '-DCMAKE_INSTALL_LIBDIR=lib',
+                 '-DCMAKE_INSTALL_INCLUDEDIR=include', '-DFT_DISABLE_ZLIB:BOOL=OFF', '-DFT_REQUIRE_ZLIB:BOOL=ON',
+                 '-DFT_DISABLE_BZIP2:BOOL=ON', '-DFT_DISABLE_PNG:BOOL=ON', '-DFT_DISABLE_HARFBUZZ:BOOL=ON', '-DFT_DISABLE_BROTLI:BOOL=ON',
                  '-DCMAKE_FIND_ROOT_PATH='+str(sdk), '-DCMAKE_FIND_ROOT_PATH_MODE_PROGRAM=NEVER',
                  '-DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY', '-DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY',
                  '-DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=ONLY', '-DZLIB_ROOT='+str(sdk),
                  '-DZLIB_LIBRARY='+str(zlib), '-DZLIB_INCLUDE_DIR='+str(zinclude)]
-        run(sdk_name+'-configure', ['cmake', '-S', source, '-B', build, '-G', 'Ninja', *flags])
-        cache = (build/'CMakeCache.txt').read_text()
+        cache_path = build/'CMakeCache.txt'
+        try:
+            run(sdk_name+'-configure', ['cmake', '-S', source, '-B', build, '-G', 'Ninja', *flags])
+        finally:
+            cache_present = cache_path.is_file()
+            cache_entries = {}
+            if cache_present:
+                shutil.copyfile(cache_path, target/'CMakeCache.configure.txt')
+                cache_text = cache_path.read_text()
+                for key, kind, value in re.findall(r'^([^/#\n][^:\n]*):([^=\n]+)=(.*)$', cache_text, re.M):
+                    if key.startswith(('BUILD_', 'FT_', 'ZLIB_', 'CMAKE_OSX_', 'CMAKE_FIND_ROOT_PATH',
+                                       'CMAKE_POSITION_INDEPENDENT_CODE', 'CMAKE_INTERPROCEDURAL_OPTIMIZATION')):
+                        cache_entries[key] = {'type': kind, 'value': value}
+            write(sdk_name+'-CONFIGURE_CACHE.json', {'cache_present': cache_present, 'entries': cache_entries})
+        cache = cache_path.read_text()
         for key, value in (('BUILD_SHARED_LIBS', 'OFF'), ('BUILD_FRAMEWORK', 'OFF'), ('FT_REQUIRE_ZLIB', 'ON'),
                            ('FT_DISABLE_BZIP2', 'ON'), ('FT_DISABLE_PNG', 'ON'), ('FT_DISABLE_HARFBUZZ', 'ON'), ('FT_DISABLE_BROTLI', 'ON')):
             if not re.search(r'^'+key+r':BOOL='+value+r'$', cache, re.M):
@@ -234,8 +249,6 @@ try:
         compile_commands = (build/'compile_commands.json').read_text()
         if re.search(r'(?:-I\s*|-L\s*|-isystem\s*)/(?:usr/local|opt/homebrew)', compile_commands):
             raise RuntimeError('Host include/library path in compile commands')
-        target = pub / sdk_name
-        target.mkdir()
         executable = target / 'freetype-api-link-probe'
         run(sdk_name+'-api-link', [clang, '-target', triple, '-isysroot', sdk, '-std=c99', '-O0',
                                   '-I', headers, probe_source, library, zlib, '-o', executable])
