@@ -75,7 +75,9 @@ jobs:
           if [ "$SIMULATOR_ARCH" = x86_64 ]; then
             export DEVELOPER_DIR=/Applications/Xcode_26.2.app/Contents/Developer
             test -d "$DEVELOPER_DIR"
-            xcodebuild -version | grep -Eq '^Xcode 26\.2$'
+            xcode_version=$(xcodebuild -version)
+            printf '%s\n' "$xcode_version"
+            test "${xcode_version%%$'\n'*}" = 'Xcode 26.2'
             printf 'DEVELOPER_DIR=%s\n' "$DEVELOPER_DIR" >> "$GITHUB_ENV"
           fi
           test ! -e "$BASE"
