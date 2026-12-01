@@ -73,7 +73,7 @@ def evidence_hashes():
                    (p.suffix in ('.json','.jsonl','.log','.png')))
     (out/'EVIDENCE.sha256').write_text(''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n' for p in files))
 
-def run(label, args, timeout=30, check=True, cleanup=False):
+def run(label, args, timeout=30, check=True, cleanup=False, output_filter=None):
     limit = timeout if cleanup else min(timeout, max(0.1, deadline-time.monotonic()))
     started = time.time()
     try:
@@ -87,6 +87,8 @@ def run(label, args, timeout=30, check=True, cleanup=False):
         if isinstance(stdout, bytes): stdout = stdout.decode(errors='replace')
         if isinstance(stderr, bytes): stderr = stderr.decode(errors='replace')
         stderr += '\nCommand exceeded bounded timeout.'
+    if output_filter:
+        stdout = '\n'.join(line for line in stdout.splitlines() if re.search(output_filter,line))+'\n'
     (out / (label+'.stdout.log')).write_text(stdout)
     (out / (label+'.stderr.log')).write_text(stderr)
     with (out / 'COMMANDS.jsonl').open('a') as f:
@@ -224,7 +226,35 @@ try:
             typ, minimum_lib = macho(app/'Frameworks'/(lib+'.framework')/lib)
             if typ!=6 or minimum_lib>min_encoded: raise RuntimeError('Framework target mismatch')
     receipt.update(archive_sha256=actual,bundle_id=bundle,minimum_ios=minimum)
-    _,raw=run('inventory',['xcrun','simctl','list','--json'],20)
+    # Record the selected tools without changing DEVELOPER_DIR or services.
+    _,developer=run('developer-directory',['xcode-select','--print-path'],10)
+    _,xcode_version=run('xcode-version',['xcodebuild','-version'],10)
+    _,simctl_path=run('simctl-path',['xcrun','--find','simctl'],10)
+    write('TOOLCHAIN.json', {'xcode_select_path':developer.strip(),
+                            'developer_dir_override':os.environ.get('DEVELOPER_DIR'),
+                            'xcode_version':xcode_version.strip(),
+                            'simctl_path':simctl_path.strip(),
+                            'main_budget_seconds':240,'first_inventory_limit_seconds':120})
+    # One first call, with more of the existing deadline available for startup.
+    # A slow CoreSimulator initialization is a hypothesis, not a proven cause.
+    code,raw=run('inventory',['xcrun','simctl','list','--json'],120,False)
+    if code:
+        if code==124:
+            diagnostics=[]
+            for label,args,limit,filter_pattern in (
+                ('inventory-timeout-processes',['ps','-axo','pid,ppid,stat,etime,comm'],3,
+                 r'CoreSimulator|simdiskimaged|simctl'),
+                ('inventory-timeout-system-log',['log','show','--last','2m','--style','compact',
+                 '--predicate','process == "simdiskimaged" OR process == "CoreSimulatorService"'],8,None)):
+                if deadline-time.monotonic()<=1:
+                    diagnostics.append({'step':label,'skipped':'main deadline exhausted'})
+                    continue
+                status,_=run(label,args,limit,False,output_filter=filter_pattern)
+                diagnostics.append({'step':label,'exit_code':status})
+            write('INVENTORY_TIMEOUT.json', {'root_cause':'unknown', 'inventory_limit_seconds':120,
+                                             'remaining_main_seconds':max(0,deadline-time.monotonic()),
+                                             'diagnostics':diagnostics,'retried':False})
+        raise RuntimeError('inventory failed with exit '+str(code))
     inv=json.loads(raw)
     packed=lambda v: sum(int(n)*m for n,m in zip((v.split('.')+['0','0'])[:3],(65536,256,1)))
     pairs=[]
