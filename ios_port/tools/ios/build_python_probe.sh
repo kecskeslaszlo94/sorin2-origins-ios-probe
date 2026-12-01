@@ -156,7 +156,7 @@ finalize() {
         if [ "$last_rc" -ne 0 ]; then upstream_status=changed; overall=upstream-drift; final_rc=1; fi
         run_capture upstream-final-status "$root" git -C "$out/upstream" status --porcelain --untracked-files=all
         if [ "$patches_applied" = true ]; then
-            expected_status="$evidence/HOST_PATCH.status"
+            expected_status="$evidence/$final_patch_prefix.status"
         else
             expected_status=/dev/null
         fi
@@ -209,7 +209,8 @@ finalize() {
   "ios_cross_patch": "$target_patch_status",
   "ios_cross_patch_sha256": "$target_patch_sha256",
   "ipv6_configuration": "explicit upstream --enable-ipv6 cross option; SDK compile/link probes retained",
-  "unverified_runtime": ["iOS interpreter execution", "getaddrinfo and IPv6 socket behavior", "full stdlib and extension modules"],
+  "ios_entropy_api": "public stdlib.h arc4random_buf; target-only; declaration and link probe required",
+  "unverified_runtime": ["iOS interpreter execution", "arc4random_buf runtime and hash randomization", "getaddrinfo and IPv6 socket behavior", "full stdlib and extension modules"],
   "ios_interpreter_pass": false,
   "game_or_android_sources": false,
   "patches_applied": $patches_applied,
@@ -228,11 +229,12 @@ JSON
         HOST_ARM64.patch HOST_PATCH_MANIFEST.json HOST_PATCH.input.sha256
         HOST_PATCH.before.sha256 HOST_PATCH.after.sha256 HOST_PATCH.diff HOST_PATCH.status
         IOS_CROSS.patch TARGET_PATCH_MANIFEST.json TARGET_PATCH.input.sha256
-        TARGET_PATCH.before.sha256 TARGET_PATCH.after.sha256 TARGET_PATCH.diff
+        TARGET_PATCH.before.sha256 TARGET_PATCH.after.sha256 TARGET_PATCH.diff TARGET_PATCH.status
         host-config.log host-pyconfig.h iphoneos-config.log iphoneos-pyconfig.h
         iphonesimulator-config.log iphonesimulator-pyconfig.h
         libraries/iphoneos-libpython2.7.a libraries/iphonesimulator-libpython2.7.a
         abi/target-platform.c
+        abi/ios-entropy-api.c
         build-interpreter.mk
         abi/device-predefined.txt abi/device.ll
         abi/simulator-predefined.txt abi/simulator.ll
@@ -465,9 +467,9 @@ if [ "$host_status" = bootstrapped-host-only ]; then
     [ "$last_rc" -eq 0 ] || die 'Target patch hash mismatch.'
     for phase in before after; do
         : > "$evidence/TARGET_PATCH.$phase.sha256"
-        for index in 0 1; do
+        for index in 0 1 2 3; do
             path=$(plutil -extract "upstream_patches.1.files.$index.path" raw -o - "$metadata")
-            case "$index:$path" in 0:configure|1:configure.ac) ;; *) die 'Unexpected target patch file allowlist.' ;; esac
+            case "$index:$path" in 0:configure|1:configure.ac|2:Python/random.c|3:Modules/posixmodule.c) ;; *) die 'Unexpected target patch file allowlist.' ;; esac
             digest=$(plutil -extract "upstream_patches.1.files.$index.${phase}_sha256" raw -o - "$metadata")
             [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || die 'Invalid target patched-file hash.'
             printf '%s  %s\n' "$digest" "$path" >> "$evidence/TARGET_PATCH.$phase.sha256"
@@ -479,6 +481,7 @@ if [ "$host_status" = bootstrapped-host-only ]; then
     [ "$last_rc" -eq 0 ] || die 'Target patch does not apply.'
     run_capture target-patch-apply "$src" git apply "$patch_path"
     [ "$last_rc" -eq 0 ] || die 'Target patch application failed.'
+    printf ' M Modules/posixmodule.c\n M Python/random.c\n M configure\n M configure.ac\n' > "$evidence/TARGET_PATCH.status"
     # From here finalize must compare the combined postimage, even on failure.
     final_patch_prefix=TARGET_PATCH
     target_patch_status=applied-unverified
@@ -501,6 +504,21 @@ ios-probe-build-interpreter:
 	@$(PYTHON_FOR_BUILD) -c 'import os,sys,sysconfig; assert sys.version_info[:3] == (2,7,18); assert sysconfig.get_platform() == os.environ["EXPECT_PYTHON_PLATFORM"]; print(sys.executable); print(sysconfig.get_platform())'
 MAKE
     mkdir "$evidence/libraries"
+    cat > "$evidence/abi/ios-entropy-api.c" <<'C'
+#include "pyconfig.h"
+#include <TargetConditionals.h>
+#include <stdlib.h>
+#if !TARGET_OS_IOS || TARGET_OS_MACCATALYST
+#error This entropy adapter is only for iOS device and simulator
+#endif
+int main(void)
+{
+    unsigned char bytes[32];
+    void (*fill)(void *, size_t) = arc4random_buf;
+    fill(bytes, sizeof(bytes));
+    return 0;
+}
+C
     for platform in iphoneos iphonesimulator; do
         if [ "$platform" = iphoneos ]; then
             sdk_path=$device_sdk; clang_path=$device_clang; ready=$device_ready
@@ -533,26 +551,36 @@ MAKE
                     make -s --no-print-directory -f Makefile -f "$evidence/build-interpreter.mk" ios-probe-build-interpreter
                 this_status=build-interpreter-failed
                 if [ "$last_rc" -eq 0 ]; then
-                    # Build only the core archive: no target interpreter or
-                    # shared extensions are run and no source is regenerated.
-                    run_capture "$platform-static-library" "$out/$platform" make -j2 libpython2.7.a \
-                        "PGEN=$out/host/Parser/pgen" "PYTHON_FOR_REGEN=$host_command -B -S"
-                    this_status=static-library-failed
+                    # Check the public declaration/type and linked SDK symbol.
+                    # This target executable is inspected by the linker only.
+                    run_capture "$platform-entropy-api-link" "$out/$platform" "$clang_path" \
+                        -target "$triple" -isysroot "$sdk_path" -I. -std=c99 \
+                        -Werror=implicit-function-declaration -Werror=incompatible-function-pointer-types \
+                        "$evidence/abi/ios-entropy-api.c" -o "$out/$platform/entropy-api-probe"
+                    this_status=entropy-api-link-failed
                     if [ "$last_rc" -eq 0 ]; then
-                        archive="$out/$platform/libpython2.7.a"
-                        [ -f "$archive" ] && [ ! -L "$archive" ] || die 'Missing target archive.'
-                        run_capture "$platform-archive-members" "$root" "$target_ar" -t "$archive"
-                        [ "$last_rc" -eq 0 ] || die 'Cannot inspect archive members.'
-                        run_capture "$platform-archive-architecture" "$root" xcrun lipo -archs "$archive"
-                        [ "$last_rc" -eq 0 ] && [ "$(cat "$evidence/logs/$platform-archive-architecture.log")" = arm64 ] || die 'Archive is not ARM64-only.'
-                        run_capture "$platform-archive-load-commands" "$root" xcrun otool -l "$archive"
-                        [ "$last_rc" -eq 0 ] || die 'Cannot inspect archive load commands.'
-                        run_capture "$platform-archive-platform-check" "$out/host" env -u PYTHONHOME PYTHONPATH="$src/Lib" \
-                            "$host_python" -B -S -c 'import re,sys; text=open(sys.argv[1]).read(); members=[x for x in open(sys.argv[2]).read().splitlines() if x and not x.startswith("__.SYMDEF")]; blocks=re.findall(r"cmd LC_BUILD_VERSION\s+(.*?)(?=Load command|\Z)",text,re.S); assert len(blocks)==len(members)>0,(len(blocks),len(members)); assert not re.search(r"cmd LC_VERSION_MIN_",text); expected=int(sys.argv[3]); assert all(re.search(r"platform\s+%s\s"%expected,b) and re.search(r"minos\s+15\.0(?:\.0)?\s",b) for b in blocks); print("arm64-static-platform-ok: %d members"%len(members))' \
-                            "$evidence/logs/$platform-archive-load-commands.log" "$evidence/logs/$platform-archive-members.log" "$expected_platform_number"
-                        [ "$last_rc" -eq 0 ] || die 'Archive platform/minimum-OS mismatch.'
-                        cp "$archive" "$evidence/libraries/$platform-libpython2.7.a"
-                        this_status=static-library-verified-not-executed
+                        # Build only the core archive: no target interpreter or
+                        # shared extensions are run and no source is regenerated.
+                        # Keep independent compiler errors from this one R2 attempt.
+                        run_capture "$platform-static-library" "$out/$platform" make -k -j2 libpython2.7.a \
+                            "PGEN=$out/host/Parser/pgen" "PYTHON_FOR_REGEN=$host_command -B -S"
+                        this_status=static-library-failed
+                        if [ "$last_rc" -eq 0 ]; then
+                            archive="$out/$platform/libpython2.7.a"
+                            [ -f "$archive" ] && [ ! -L "$archive" ] || die 'Missing target archive.'
+                            run_capture "$platform-archive-members" "$root" "$target_ar" -t "$archive"
+                            [ "$last_rc" -eq 0 ] || die 'Cannot inspect archive members.'
+                            run_capture "$platform-archive-architecture" "$root" xcrun lipo -archs "$archive"
+                            [ "$last_rc" -eq 0 ] && [ "$(cat "$evidence/logs/$platform-archive-architecture.log")" = arm64 ] || die 'Archive is not ARM64-only.'
+                            run_capture "$platform-archive-load-commands" "$root" xcrun otool -l "$archive"
+                            [ "$last_rc" -eq 0 ] || die 'Cannot inspect archive load commands.'
+                            run_capture "$platform-archive-platform-check" "$out/host" env -u PYTHONHOME PYTHONPATH="$src/Lib" \
+                                "$host_python" -B -S -c 'import re,sys; text=open(sys.argv[1]).read(); members=[x for x in open(sys.argv[2]).read().splitlines() if x and not x.startswith("__.SYMDEF")]; blocks=re.findall(r"cmd LC_BUILD_VERSION\s+(.*?)(?=Load command|\Z)",text,re.S); assert len(blocks)==len(members)>0,(len(blocks),len(members)); assert not re.search(r"cmd LC_VERSION_MIN_",text); expected=int(sys.argv[3]); assert all(re.search(r"platform\s+%s\s"%expected,b) and re.search(r"minos\s+15\.0(?:\.0)?\s",b) for b in blocks); print("arm64-static-platform-ok: %d members"%len(members))' \
+                                "$evidence/logs/$platform-archive-load-commands.log" "$evidence/logs/$platform-archive-members.log" "$expected_platform_number"
+                            [ "$last_rc" -eq 0 ] || die 'Archive platform/minimum-OS mismatch.'
+                            cp "$archive" "$evidence/libraries/$platform-libpython2.7.a"
+                            this_status=static-library-verified-not-executed
+                        fi
                     fi
                 fi
             fi

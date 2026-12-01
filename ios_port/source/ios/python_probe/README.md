@@ -62,6 +62,45 @@ A target explicit  `--enable-ipv6` opciója a pinned 3551–3567. sorok
 cross-szerződését követi. A getaddrinfo SDK-linkje továbbra ellenőrzött;
 az eredeti runtime viselkedést ez nem teszteli és nem igazolja.
 
+## R2: iOS entropy API
+
+Az R1 mindkét célon configure és buildinterpreter PASS után a `random.c`
+124/133. sorában állt meg. A valódi SDK-logban `getentropy` linkelhető,
+viszont `sys/random.h` hiányzik; a target pyconfig ezért `HAVE_GETENTROPY=1`
+és hiányzó `HAVE_SYS_RANDOM_H` értéket ad. A stock forrás ennek ellenére
+deklaráció nélkül hívja a függvényt. Ez nem javítható egy nem létező header
+include-jával vagy kézi externnel.
+
+Az `ios-cross.patch` harmadik fájlja ezért a `Python/random.c`: kizárólag
+`TARGET_OS_IOS && !TARGET_OS_MACCATALYST` alatt a nyilvános, `stdlib.h`-ban
+deklarált `arc4random_buf` tölti az urandom- és hash-seed buffert. Az iOS18.5
+SDK deklarációja iOS4.3-tól jelöli elérhetőnek. Az Apple Libc dokumentációja
+kriptográfiai minőségű teljes bufferkitöltést ír elő, hibát jelző visszatérés
+nélkül. Megmarad a negatív/üres méret kezelése, a hash-seed szabálya és a GIL
+elengedése a nem fatal úton. A host/macOS és minden más platform RNG-je
+változatlan; nincs kitalált cache vagy `/dev/urandom` hozzáférési feltételezés.
+
+Az R2 ugyanazon SDK-val és generált pyconfiggal külön deklaráció-/típus- és
+linkpróbát végez a static build előtt; a célprogramot nem futtatja.
+A `make -k -j2` az egyetlen R2-ben összegyűjti a független fordítási hibákat,
+de sikernek továbbra kizárólag exit0 számít. A közös sikerkritérium továbbra
+mindkét cél teljes, igazolt statikus könyvtára; új compilerhiba nem nullázza
+a legfeljebb két sikertelen funkcionális kísérlet számlálóját.
+
+Primer hivatkozások és pontos blobok: `UPSTREAM.json` / `ios_entropy`.
+Az SDK snapshot deklarációja és az Apple manpage önmagában nem runtime
+bizonyíték; valódi iOS urandom/hash-seed próba később külön szükséges.
+
+A dispatch előtti célzott API-ellenőrzés még egy bizonyított eltérést talált:
+az SDK `_stdlib.h` 200–203. sora `system()`-et `__IOS_PROHIBITED` jelöléssel
+deklarálja, miközben a pinned `posixmodule.c` 161. sora feltétel nélkül
+bekapcsolja a `HAVE_SYSTEM` ágat. A patch negyedik fájlja ezért a
+`Modules/posixmodule.c`: ugyanazon szűk iOS guard alatt a platform-defaultok
+után törli a `HAVE_SYSTEM` definíciót. Így sem a tiltott hívófüggvény, sem az
+`os.system` metódusbejegyzés nem fordul le. A macOS/Catalyst és a többi
+platform változatlan. Az execv/fork/pty/atfork API-khoz a vizsgált SDK nem
+adott iOS-unavailable bizonyítékot, ezért azok nem változnak.
+
 ## Kimenet, korlát és rollback
 
 Kimenet: `build/python_probe/<run-id>/`. A `publish/` statikus allowlist:

@@ -188,3 +188,98 @@ index 288e4ae..d3c6da8 100644
  	;;
  esac
  
+diff --git a/Python/random.c b/Python/random.c
+index 000cb36..f04fd4f 100644
+--- a/Python/random.c
++++ b/Python/random.c
+@@ -1,4 +1,11 @@
+ #include "Python.h"
++#ifdef __APPLE__
++#include <TargetConditionals.h>
++#if TARGET_OS_IOS && !TARGET_OS_MACCATALYST
++#include <stdlib.h>
++#define PY_IOS_ARC4RANDOM 1
++#endif
++#endif
+ #ifdef MS_WINDOWS
+ #include <windows.h>
+ #else
+@@ -96,6 +103,24 @@ win32_urandom(unsigned char *buffer, Py_ssize_t size, int raise)
+     return 0;
+ }
+ 
++#elif defined(PY_IOS_ARC4RANDOM)
++/* iOS exposes arc4random_buf in stdlib.h, but not getentropy in a public
++   header. The public API fills the whole buffer with cryptographic random
++   bytes and has no recoverable failure return. Keep the existing GIL policy. */
++static int
++ios_urandom(unsigned char *buffer, Py_ssize_t size, int fatal)
++{
++    if (!fatal) {
++        Py_BEGIN_ALLOW_THREADS
++        arc4random_buf(buffer, (size_t)size);
++        Py_END_ALLOW_THREADS
++    }
++    else {
++        arc4random_buf(buffer, (size_t)size);
++    }
++    return 0;
++}
++
+ /* Issue #25003: Don't use getentropy() on Solaris (available since
+    Solaris 11.3), it is blocking whereas os.urandom() should not block.
+ 
+@@ -347,6 +372,8 @@ _PyOS_URandom(void *buffer, Py_ssize_t size)
+ 
+ #ifdef MS_WINDOWS
+     return win32_urandom((unsigned char *)buffer, size, 1);
++#elif defined(PY_IOS_ARC4RANDOM)
++    return ios_urandom((unsigned char *)buffer, size, 0);
+ #elif defined(PY_GETENTROPY)
+     return py_getentropy(buffer, size, 0);
+ #else
+@@ -410,6 +437,8 @@ _PyRandom_Init(void)
+         (void)win32_urandom((unsigned char *)secret, secret_size, 0);
+ #elif __VMS
+         vms_urandom((unsigned char *)secret, secret_size, 0);
++#elif defined(PY_IOS_ARC4RANDOM)
++        (void)ios_urandom((unsigned char *)secret, secret_size, 1);
+ #elif defined(PY_GETENTROPY)
+         (void)py_getentropy(secret, secret_size, 1);
+ #else
+@@ -426,7 +455,7 @@ _PyRandom_Fini(void)
+         CryptReleaseContext(hCryptProv, 0);
+         hCryptProv = 0;
+     }
+-#elif defined(PY_GETENTROPY)
++#elif defined(PY_GETENTROPY) || defined(PY_IOS_ARC4RANDOM)
+     /* nothing to clean */
+ #else
+     dev_urandom_close();
+diff --git a/Modules/posixmodule.c b/Modules/posixmodule.c
+index 7a1a694..1ed979c 100644
+--- a/Modules/posixmodule.c
++++ b/Modules/posixmodule.c
+@@ -26,6 +26,9 @@
+ #define PY_SSIZE_T_CLEAN
+ 
+ #include "Python.h"
++#ifdef __APPLE__
++#include <TargetConditionals.h>
++#endif
+ #include "structseq.h"
+ #ifndef MS_WINDOWS
+ #include "posixmodule.h"
+@@ -167,6 +170,12 @@ corresponding Unix manual entries for more information on calls.");
+ #endif  /* ! __WATCOMC__ || __QNX__ */
+ #endif /* ! __IBMC__ */
+ 
++#if defined(__APPLE__) && TARGET_OS_IOS && !TARGET_OS_MACCATALYST
++/* iOS stdlib.h explicitly marks system() unavailable. Both the function
++   and its method-table entry are controlled by HAVE_SYSTEM below. */
++#undef HAVE_SYSTEM
++#endif
++
+ #ifndef _MSC_VER
+ 
+ #if defined(__sgi)&&_COMPILER_VERSION>=700

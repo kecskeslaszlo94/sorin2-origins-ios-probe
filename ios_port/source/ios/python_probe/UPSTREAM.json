@@ -27,8 +27,8 @@
     },
     {
       "path": "source/ios/python_probe/ios-cross.patch",
-      "sha256": "2507bab413984eba6855aa743492fc3819a92766652248fe0168618a90b71840",
-      "scope": "ARM64 Darwin cross configure for explicitly selected iPhoneOS or iPhoneSimulator; compiler-measured bitness and target architecture; no host macOS deployment or native package library path.",
+      "sha256": "1603b0492d4b79f9d211a4c61f06ed7c5ac8b24183a88d2e19c50f874a658947",
+      "scope": "ARM64 Darwin cross configure, iOS-only public arc4random_buf entropy adapter, and iOS-only guard for explicitly unavailable system(); host RNG and other targets unchanged.",
       "files": [
         {
           "path": "configure",
@@ -39,6 +39,16 @@
           "path": "configure.ac",
           "before_sha256": "741169e17aa7317c3ba38bd72e89a3b5dba309dcf0e435098db6ee152bf36ed2",
           "after_sha256": "d651f9c925db82905272159d376c3eeb07b954b125200507fb3e58b465ef4514"
+        },
+        {
+          "path": "Python/random.c",
+          "before_sha256": "49859f497f1c3ab9c4439699e0d903d2719b2ffcf58ecd971e2e7bb0d8015a64",
+          "after_sha256": "6fda3156bd8e362d75f2c4997889e67abd6bb57a4c0d8c224bc0c332c2b4f82a"
+        },
+        {
+          "path": "Modules/posixmodule.c",
+          "before_sha256": "2346dd98a8b18f109bc8a6cbd8630fc20605ca6b1b349ae423c7baec53a6fe61",
+          "after_sha256": "d49633f0560b54b88a7b0d34971d07b4fff748fd7a11e85e10727c714f96eb7b"
         }
       ]
     }
@@ -57,5 +67,26 @@
   "disabled_features": {
     "ptmx": "Explicitly disabled for the standalone iOS probe; not a measurement of device filesystem availability.",
     "ptc": "Explicitly disabled for the standalone iOS probe; not a measurement of device filesystem availability."
+  },
+  "ios_entropy": {
+    "api": "arc4random_buf",
+    "header": "stdlib.h",
+    "guard": "TARGET_OS_IOS && !TARGET_OS_MACCATALYST",
+    "minimum_sdk_declaration": "iOS 4.3",
+    "runtime_verified": false,
+    "contract": "OS cryptographic random bytes; complete requested buffer; public API has no recoverable failure return",
+    "sdk_reference": "https://github.com/xybp888/iOS-SDKs/blob/master/iPhoneOS18.5.sdk/usr/include/_stdlib.h",
+    "sdk_header_blob": "cfe404386b1f4d7bd7213f48f85e13209337d773",
+    "apple_reference": "https://github.com/apple-oss-distributions/Libc/blob/main/gen/FreeBSD/arc4random.3",
+    "apple_manual_blob": "a6b7f3d80548acb2b45c983a9bdf0855df4ac58f"
+  },
+  "ios_unavailable_api": {
+    "api": "system",
+    "sdk_header_blob": "cfe404386b1f4d7bd7213f48f85e13209337d773",
+    "sdk_lines": "200-203",
+    "sdk_annotation": "__IOS_PROHIBITED",
+    "source_unconditional_define": "Modules/posixmodule.c:161",
+    "guard": "TARGET_OS_IOS && !TARGET_OS_MACCATALYST",
+    "behavior": "Undefine HAVE_SYSTEM after upstream platform defaults; excludes both the implementation and method table entry. No fork/exec/pty change."
   }
 }

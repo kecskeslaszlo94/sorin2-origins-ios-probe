@@ -18,6 +18,12 @@ The separate ios-cross.patch enables the narrow ARM64 Darwin/iOS cross path,
 uses compiler-measured target bitness and target CPU, and isolates native macOS
 deployment and library-search settings. It is applied after host bootstrap.
 Both patches and both configure files have manifest-recorded SHA-256 values.
+The iOS-only entropy adapter in Python/random.c uses Apple's public
+arc4random_buf declaration from stdlib.h. Its full-buffer contract follows
+Apple's Libc arc4random(3) documentation. Host RNG selection is unchanged.
+The third and fourth target-patched files also have manifest-recorded
+pre/postimage hashes. The iOS-only posixmodule.c guard omits system(), which
+the public iOS SDK explicitly marks unavailable; other platforms are unchanged.
 No BeeWare, Kivy, OpenSSL, libffi, game, or Android patch is included.
 Historical port references are not executable dependencies of this probe.
 Python 2.7 is end-of-life; this is a compatibility investigation, not a
