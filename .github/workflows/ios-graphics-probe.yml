@@ -9,7 +9,7 @@ permissions:
 jobs:
   angle-framework-candidate:
     if: ${{ github.event.repository.private == false }}
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 60
     env:
       DEPOT_TOOLS_UPDATE: '0'
@@ -34,7 +34,10 @@ jobs:
           mkdir -p work/20261108_graphics_probe/ci-evidence
           {
             sw_vers
-            test "$(uname -m)" = arm64
+            test "$(uname -s)" = Darwin
+            host_arch=$(uname -m)
+            printf 'host_architecture=%s\ntarget_architecture=arm64\n' "$host_arch"
+            test "$host_arch" = x86_64
             xcode-select -p
             xcodebuild -version
             xcrun --sdk iphoneos --show-sdk-version

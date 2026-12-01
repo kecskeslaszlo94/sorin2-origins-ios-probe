@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "repository": "https://github.com/python/cpython.git",
   "tag": "v2.7.18",
   "commit": "8d21aa21f2cbc6d50aab3f420bb23be1d081dac4",
@@ -7,7 +7,25 @@
   "version": "2.7.18",
   "license_source": "https://github.com/python/cpython/blob/8d21aa21f2cbc6d50aab3f420bb23be1d081dac4/LICENSE",
   "configure_reference": "https://github.com/python/cpython/blob/8d21aa21f2cbc6d50aab3f420bb23be1d081dac4/configure.ac#L332",
-  "upstream_patches": [],
+  "upstream_patches": [
+    {
+      "path": "source/ios/python_probe/host-arm64.patch",
+      "sha256": "9c0201c23505c25e993cc75582d57524c8e84f0ab797d27f39a70b4b058dc492",
+      "scope": "Host macOS ARM64 configure detection only; target cross-build whitelist unchanged.",
+      "files": [
+        {
+          "path": "configure",
+          "before_sha256": "1fb381d5c7c3d71baaa4d9de36494610e175d5e26dc25fcb009e6d7b88585422",
+          "after_sha256": "08432c926adad3a61f1f5da2b45883ad13716fce489fe44a1b5725fcf1132217"
+        },
+        {
+          "path": "configure.ac",
+          "before_sha256": "ebac5b7e22aabb3eb020528263ec074b527fd5ca4b741c201a92f8915a38316f",
+          "after_sha256": "741169e17aa7317c3ba38bd72e89a3b5dba309dcf0e435098db6ee152bf36ed2"
+        }
+      ]
+    }
+  ],
   "game_or_android_sources": false,
   "deployment_target": "15.0",
   "targets": {

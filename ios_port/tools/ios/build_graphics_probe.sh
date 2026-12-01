@@ -11,7 +11,7 @@ Usage: bash tools/ios/build_graphics_probe.sh simulator|device --angle-root PATH
        bash tools/ios/build_graphics_probe.sh --help
 
 UNVERIFIED CANDIDATE: build only pinned ANGLE libEGL/libGLESv2 frameworks.
-Requires macOS ARM64, system Xcode, a fully synced pinned standalone ANGLE
+Requires macOS ARM64 or x86_64, system Xcode, a synced pinned ANGLE
 checkout under this ios_port workspace, and its pinned depot_tools on PATH.
 No download, cleanup, signing, Apple login, app build or launch is performed
 by this script. The separate manual CI proposal prepares the upstream tree.
@@ -35,7 +35,8 @@ while [ "$#" -gt 0 ]; do
 done
 case "$build_date" in ????????) case "$build_date" in *[!0-9]*) die 'Date must be eight digits.' ;; esac ;; *) die 'Date must be eight digits.' ;; esac
 [ "$(uname -s)" = Darwin ] || die 'ANGLE iOS build requires macOS. No build was started.'
-[ "$(uname -m)" = arm64 ] || die 'This candidate requires an ARM64 Mac.'
+host_arch=$(uname -m)
+case "$host_arch" in arm64|x86_64) ;; *) die 'This candidate requires an ARM64 or x86_64 Mac.' ;; esac
 [ -n "$angle_root" ] && [ -d "$angle_root" ] || die 'Supply an existing --angle-root checkout.'
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 root=$(cd "$script_dir/../.." && pwd -P)
@@ -100,6 +101,7 @@ run "$depot_tools/python-bin/python3" --version
 run gclient revinfo
 {
     sw_vers
+    printf 'host_architecture=%s\ntarget_architecture=arm64\n' "$host_arch"
     xcode-select -p
     xcodebuild -version
     xcrun --sdk "$sdk" --show-sdk-path
@@ -146,6 +148,6 @@ mkdir "$out/artifacts"
 run tar -czf "$out/artifacts/ANGLE-$platform-arm64-unsigned.tar.gz" -C "$gnout" libEGL.framework libGLESv2.framework
 shasum -a 256 "$out/artifacts/ANGLE-$platform-arm64-unsigned.tar.gz" > "$out/ARTIFACTS.sha256"
 run df -h /
-printf 'status=framework_candidate_built\nangle_pin=%s\nchromium_build_pin=%s\nplatform=%s\narchitecture=arm64\nminimum_ios=18.0\nsigning=disabled\nNo app, ES3 render, framework embedding, sideload or device E2E verified.\nInspect vtool/otool output in build.log before reuse.\n' "$ANGLE_PIN" "$BUILD_PIN" "$platform" > "$out/BUILD_RECEIPT.txt"
+printf 'status=framework_candidate_built\nangle_pin=%s\nchromium_build_pin=%s\nplatform=%s\nhost_architecture=%s\narchitecture=arm64\nminimum_ios=18.0\nsigning=disabled\nNo app, ES3 render, framework embedding, sideload or device E2E verified.\nInspect vtool/otool output in build.log before reuse.\n' "$ANGLE_PIN" "$BUILD_PIN" "$platform" "$host_arch" > "$out/BUILD_RECEIPT.txt"
 completed=yes
 printf 'Unsigned framework candidate only: %s\n' "$out/artifacts"

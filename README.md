@@ -4,7 +4,7 @@ Ez egy önálló UIKit próbaalkalmazás, **nem a játék**. Magyar státuszkép
 
 Ez a nyilvános repó kizárólag saját, játékforrás nélküli iOS-platformpróbákat és kézzel indítható diagnosztikát tartalmaz. A forrás, az Actions-naplók és a megőrzött artifactok nyilvánosak. A fordítás eredménye aláíratlan; Apple-fiók, profil, privát kulcs és signing anyag nem szükséges a CI-futtatáshoz. A grafikai és Python-kísérlet a hivatalos upstream forrást közvetlenül, rögzített commitból tölti le; a játék privát kódját nem használja.
 
-A GitHub dokumentációja szerint nyilvános repóban a standard GitHub-hosted runner használata ingyenes. A workflow-k kizárólag standard ARM64 `macos-26` runnert használnak, kézi `workflow_dispatch` indítással és véges joblimittel; a minimális app limitje 15 perc. A privát repót a jobfeltétel kihagyja; nagyobb vagy fizetős runner nincs beállítva. Az ingyenes lehetőség nem jelent korlátlan kapacitást vagy garantált rendelkezésre állást. Forrás: [GitHub Actions díjazás és használat](https://docs.github.com/en/actions/concepts/billing-and-usage), [standard GitHub-hosted runnerek](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
+A workflow-k standard GitHub-hosted macOS-futtatókon működnek, kézi `workflow_dispatch` indítással és véges joblimittel. A minimális app és a Python-próba ARM64 `macos-26`, az ANGLE-próba Intel `macos-26-intel` hoston fordít ARM64 iOS-célra. A minimális app limitje 15 perc. A standard futtatók nyilvános repóban a GitHub dokumentációja szerinti ingyenes körbe tartoznak. Forrás: [GitHub Actions díjazás és használat](https://docs.github.com/en/actions/concepts/billing-and-usage), [standard GitHub-hosted runnerek](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
 
 ## A repó teljes forrástartalma
 
@@ -22,6 +22,7 @@ ios_port/tools/ios/build_graphics_probe.sh
 ios_port/tools/ios/build_python_probe.sh
 ios_port/source/ios/python_probe/abi_probe.c
 ios_port/source/ios/python_probe/UPSTREAM.json
+ios_port/source/ios/python_probe/host-arm64.patch
 ios_port/source/ios/python_probe/README.md
 ios_port/source/ios/python_probe/NOTICE
 ```
@@ -41,9 +42,9 @@ A helyi AltServer-újraaláírás és iPhone-os telepítés sikeres; az app jele
 ## Kompatibilitási kísérletek
 
 - **ANGLE:** a pontos upstream commitból külön ARM64 iOS Simulator és iPhone `libEGL`/`libGLESv2` framework fordításának kísérlete. Aláírás kikapcsolva; GN-argumentumok, dependency-revíziók, teljes napló, tárhely és artifacthash rögzítve. A kézi job legfeljebb 60 percig fut, 10 GiB alatti induló szabad helynél megáll. Nincs teljes Chromium-fallback, fizetős runner vagy rendszereszköz-telepítés. A kandidátus még nincs Macen fordítva; framework-buildből sem következik renderelő app.
-- **Python 2.7.18:** saját SDK-típusméret/LLVM-IR diagnosztika, hivatalos pristine upstream host-bootstrap és iOS target-configure kísérlet. A stock konfiguráló Darwin cross-build akadálya ismert; a diagnosztikai eredmény lehet blokkolt, és nem jelent iOS-interpreter-PASS-t. Nincs Android-konfiguráció vagy játékadapter, automatikus patch és saját pyconfig a csomagban. A pontos scope és forráspin a Python-próba README-jében található.
+- **Python 2.7.18:** saját SDK-típusméret/LLVM-IR diagnosztika, a rögzített upstreamen ellenőrzött host ARM64 configure-patch, majd natív host-bootstrap és iOS target-configure kísérlet. A stock Darwin cross-build akadály külön kapu, a nyugta megőrzi az alkalmazott patch és a ténylegesen végrehajtott lépések eredményét. A pontos scope és forráspin a Python-próba README-jében található.
 
-Mindkét kísérlet csak kézzel indítható, standard public `macos-26` runnerrel és read-only repository-jogosultsággal. Az upstream hookok nyilvános fordítási függőségeket tölthetnek le. A korábbi minimális app forrása és sikeres buildje változatlan marad.
+Mindkét kísérlet kézzel indul, standard public macOS-futtatóval és read-only repository-jogosultsággal. Az upstream hookok a rögzített fordítási függőségeket töltik le.
 
 ### Első diagnosztikai eredmények, 2026-11-08
 
@@ -51,3 +52,9 @@ Mindkét kísérlet csak kézzel indítható, standard public `macos-26` runnerr
 - [Python42516330395](https://github.com/kecskeslaszlo94/sorin2-origins-ios-probe/actions/runs/42516330395): mindkét iOS SDK ABI-IR/makrófordítása sikeres; célon futtatás nincs. A pristine upstream commit/tree és forrásváltozatlanság igazolt. A macOS host configure `cannot compute sizeof (uintptr_t)` hibával állt meg; a preprocesszor SDK-flag útja vizsgálandó. Host build és iOS target-configure még nem történt. A teljes diagnosztika és hash-listája megőrzött; ez nem interpreter-PASS.
 
 Mindkét job befejeződött. A jelenlegi eredmény nem igazol renderelő appot vagy működő iOS-interpretert. A javítások és új futások külön folytatási lépésben készülnek.
+
+### Célzott javítások, 2026-12-01
+
+Az ANGLE workflow explicit inicializálja a rögzített depot_tools Python-környezetét. Az ARM64 futtatóhoz indított első javítási job parancsfuttatás nélkül megszakadt, a GitHub kapacitáshiányt jelzett. A következő próba standard Intel macOS-hoston használja a rögzített x64 host és ARM64 iOS toolchaineket, és a tényleges hostarchitektúrát is naplózza.
+
+A Python host konfigurálója az SDK-t az előfeldolgozáskor is megkapja. Az első javítási futás helyes, 8 bájtos uintptr_t méretet mért, majd a régi Darwin architektúrafelismerés megállt ARM64-en. A következő jelölt a `configure` és `configure.ac` 64 bites hostágát három-három ARM64-felismerési sorral egészíti ki. A patch hash-e, pontos bemeneti és kimeneti fájlhash-e az `UPSTREAM.json` része, alkalmazását külön nyugta rögzíti. A későbbi iOS target-configure eredményét és az interpreter működését a következő próbák mérik.

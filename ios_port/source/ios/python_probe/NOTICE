@@ -1,4 +1,4 @@
-Standalone upstream-only CPython 2.7.18 diagnostic
+Standalone CPython 2.7.18 diagnostic with a reviewed host ARM64 configure patch
 
 The new probe and orchestration files do not contain game or Android code.
 They retrieve the official CPython source at runtime from:
@@ -10,6 +10,10 @@ https://github.com/python/cpython/blob/8d21aa21f2cbc6d50aab3f420bb23be1d081dac4/
 The full upstream license accompanies the diagnostic evidence after retrieval.
 Retain those notices when redistributing CPython source or derived binaries.
 
+The local host-arm64.patch adds ARM64 recognition only to the 64-bit Darwin
+architecture branch of configure.ac and generated configure. Its preimage,
+postimage and patch SHA-256 values are recorded in UPSTREAM.json.
+The upstream commit/tree remain pinned; the worktree is explicitly patched.
 No BeeWare, Kivy, OpenSSL, libffi, game, or Android patch is included.
 Historical port references are not executable dependencies of this probe.
 Python 2.7 is end-of-life; this is a compatibility investigation, not a
