@@ -1,0 +1,592 @@
+{
+  "version": "2.7.18",
+  "repository": "https://github.com/python/cpython",
+  "commit": "8d21aa21f2cbc6d50aab3f420bb23be1d081dac4",
+  "tree": "8133f47ade097d9fa33954a0211ea16b9088bfd3",
+  "headers": [
+    {
+      "path": "Include/Python-ast.h",
+      "sha256": "079a16d5352e49c31cf6bb7a84b5a9204ff4b4028b6d359728d20bc4118d85e4",
+      "git_blob": "3f35bbb6347873a36ca97cdbb6d418cddb3bad6f",
+      "bytes": 21113
+    },
+    {
+      "path": "Include/Python.h",
+      "sha256": "832bc95ff40f396e7eacad29214ba29b6ae16052d998d26ad93a310efd08b11d",
+      "git_blob": "a9327b02c81f0926ee83c89ebac59d4ff9b1015d",
+      "bytes": 4375
+    },
+    {
+      "path": "Include/abstract.h",
+      "sha256": "d9d4d5516cf2afc0cc662d81dfc86a1000f57965e7283f53c9aed526471f269c",
+      "git_blob": "66b5fc543022eb265e8f8921ebbc24086d43f18a",
+      "bytes": 45225
+    },
+    {
+      "path": "Include/asdl.h",
+      "sha256": "aa0552827e26ef59252085411b8c651e70cf6262ecb0501eb6561fc7fd00d04b",
+      "git_blob": "84e837e752ae9dca2d3b23e1df0836b17c53aa27",
+      "bytes": 1099
+    },
+    {
+      "path": "Include/ast.h",
+      "sha256": "f75dba02c80c2d26b3f10fee55df921de8f5ca0c62257b834c325fa840136150",
+      "git_blob": "cc14b7fd7624f72dae222d77e3c4661775ceff8c",
+      "bytes": 230
+    },
+    {
+      "path": "Include/bitset.h",
+      "sha256": "afbbf716c0d6d777ae4c4e30121b1cdb00c5f09f478bd815d45d87654ed232e8",
+      "git_blob": "faeb41913df31f995d772b211fd05e5f65196bf8",
+      "bytes": 792
+    },
+    {
+      "path": "Include/boolobject.h",
+      "sha256": "efdceb3795bbce2c3ececf01a8346146979b9d5fa19179bbe789bb7c2c85bed4",
+      "git_blob": "74e854f706bcc83a32b95861199c5fe3025777da",
+      "bytes": 912
+    },
+    {
+      "path": "Include/bufferobject.h",
+      "sha256": "c6acae380c0dd9ec59b149e5fb70bb6d83c133de3f3c33054d81196fc2bb618c",
+      "git_blob": "6dd83458c58d9839cc146ccd657149c37a8f7457",
+      "bytes": 922
+    },
+    {
+      "path": "Include/bytearrayobject.h",
+      "sha256": "46e6fb15817a52fc88555fda2de52df3b6d8a9f80da5d06e90d25fba8f5d8397",
+      "git_blob": "e1281a628c76642521d028df82aae17f2e69482e",
+      "bytes": 1941
+    },
+    {
+      "path": "Include/bytes_methods.h",
+      "sha256": "d058fcf2994c3953589e112ba79524721ffe877b5e25bebee5367b04d071e64e",
+      "git_blob": "412566621292eb0c521de6ca9353c0ef512e07e3",
+      "bytes": 2804
+    },
+    {
+      "path": "Include/bytesobject.h",
+      "sha256": "7c53b55d0de55d67b42c5da4e12d6acf25196d8f480ff02c218c0764a3bdbb22",
+      "git_blob": "1083da9c8261082c2110af4f1d9ddbc221857425",
+      "bytes": 1152
+    },
+    {
+      "path": "Include/cStringIO.h",
+      "sha256": "4f7c321a8603dcfcc36d68f2eb2d55b41d4ccec1097af5cf7c8a9bbe44f2c489",
+      "git_blob": "973a4710868333eaf27a87bb3834406dc09ae109",
+      "bytes": 2005
+    },
+    {
+      "path": "Include/cellobject.h",
+      "sha256": "c61c2545764d5aedbe18fe7dd84433ed0a3d9fa175a0cd7ebbe50b8a3026a9f8",
+      "git_blob": "c927ee5da12678c43a1b820f259a7fbfc73aac18",
+      "bytes": 651
+    },
+    {
+      "path": "Include/ceval.h",
+      "sha256": "f66d6ff51633d8c3f9856cdb89c19419e61c5af975bd266748f0f90ffb6d6619",
+      "git_blob": "f46160158e52af7d9d84330ed32221c81eb3a563",
+      "bytes": 5061
+    },
+    {
+      "path": "Include/classobject.h",
+      "sha256": "8accbe40cc6fba72954e610e9d328e2130ff9a312557f02bd02f58cfe89e9f19",
+      "git_blob": "bc03e0d0270dc32fe4e03418355a0c558fd901a0",
+      "bytes": 3002
+    },
+    {
+      "path": "Include/cobject.h",
+      "sha256": "a7970e9a70902fb114af72e3da488a20ba4706ab0c03def86b41e4cba98023fb",
+      "git_blob": "ad3cd9c98289b582af22c8d544aeb2be7f989135",
+      "bytes": 2930
+    },
+    {
+      "path": "Include/code.h",
+      "sha256": "096750b39f403fe4db8822e002ccfd334b73bc33e3e9fb605b8642465c963543",
+      "git_blob": "26c571ae8727b172e9829e78ac4012baeeb9c0cf",
+      "bytes": 4407
+    },
+    {
+      "path": "Include/codecs.h",
+      "sha256": "d8778994fc4d386a8e5a816e8edea8408356fa2aac52e57eb6b8bc3833a2cd27",
+      "git_blob": "851bc9f10788202fab63bbe5c1406827641e06fe",
+      "bytes": 6171
+    },
+    {
+      "path": "Include/compile.h",
+      "sha256": "e77f11ef143b3ed720f5f88ab8689ba48798dc245207177b8b395ab4531e57a0",
+      "git_blob": "61001016aa16a3f44f35fbd343d284ee89c9b39c",
+      "bytes": 1065
+    },
+    {
+      "path": "Include/complexobject.h",
+      "sha256": "60a356ba5cbdaa119602f2169ec515275b28c7ac458478d9909dbec81e08a2ce",
+      "git_blob": "c9a9500fd755907bb81430ab94e083065dbe7505",
+      "bytes": 1853
+    },
+    {
+      "path": "Include/datetime.h",
+      "sha256": "cacc47dda4576a2638072d6d8ef013bb82436570c81044eca7a45e16fef71e62",
+      "git_blob": "c0e7ffd00a9cd8f3a0c4bb1495f2f45884b71ee5",
+      "bytes": 8313
+    },
+    {
+      "path": "Include/descrobject.h",
+      "sha256": "5c4575c44abcf6eb4ed592960b658d4e300c91c1c3113122ef4e9dd7e35b913e",
+      "git_blob": "b542732b16d6a7fcac1f913fb97e012cf06b8ba7",
+      "bytes": 2480
+    },
+    {
+      "path": "Include/dictobject.h",
+      "sha256": "76e498087a200036f3558fb6360a1b0b69de9829a2289d80d6f4fa4261048b51",
+      "git_blob": "5a1e9feea13ba749d1754325dd818787e2a3f5d3",
+      "bytes": 6837
+    },
+    {
+      "path": "Include/dtoa.h",
+      "sha256": "293f598a54f0a475486de47ce7c313265a340fec53ef21de6aed96e77134a7a3",
+      "git_blob": "9b434b77b6ed653bd90ffd5f6ce3613d7da4c91e",
+      "bytes": 338
+    },
+    {
+      "path": "Include/enumobject.h",
+      "sha256": "2244fe250db9995068fe74dce0e23fd70c12b03fd94751d98b773be8f64896b6",
+      "git_blob": "c14dbfc8c37e7c9316b9cca0a5969ee925d729d8",
+      "bytes": 253
+    },
+    {
+      "path": "Include/errcode.h",
+      "sha256": "ace0878969b499bcd9e3d243fd927cac1f3b88d18e37c28c1ac2e3fab0b96748",
+      "git_blob": "5c5a0f7fa34666f6d55ad157e34d67bb78f70b29",
+      "bytes": 1399
+    },
+    {
+      "path": "Include/eval.h",
+      "sha256": "c99ba6d1374f1e6ab20e461b26bf312a432a723941a6efd284f29713bd9bc353",
+      "git_blob": "b78dfe0fae0027e609ad232c7cac28b25a7978a5",
+      "bytes": 557
+    },
+    {
+      "path": "Include/fileobject.h",
+      "sha256": "ce5e977daec97dfda37807b5a99f9016851a0c9f9360745e155f3b0a01447ed2",
+      "git_blob": "1b540f902f1a74226b2eb60a104b9d6ae5271ab0",
+      "bytes": 3662
+    },
+    {
+      "path": "Include/floatobject.h",
+      "sha256": "965006db15ba8f238fce86f36ced022402f8c64f3db919549b29e0eb68993a8e",
+      "git_blob": "54e88256a2e1cb83c6c3cd9756d02ef06fb91306",
+      "bytes": 5570
+    },
+    {
+      "path": "Include/frameobject.h",
+      "sha256": "b3a72b1d670f723d1292de3ed8ae06d3f424263fc9c86c44cc6dc72914fe42fd",
+      "git_blob": "34603794c655a715a06308e30d8e4f66b0248c26",
+      "bytes": 3198
+    },
+    {
+      "path": "Include/funcobject.h",
+      "sha256": "9939c8a4f50d12f0e6d7c544b83c25a5be14681e2479d13e2de9ff15c79280d4",
+      "git_blob": "eb19f4c3890de16182beb2d08e7ff57402e8df64",
+      "bytes": 2995
+    },
+    {
+      "path": "Include/genobject.h",
+      "sha256": "5ff424362a48bd0f384adb9d6ac4f691422a0b42395c80a8a65f90ffb2e67f50",
+      "git_blob": "135561b701b025804016c6bf0c181e013214ff1d",
+      "bytes": 891
+    },
+    {
+      "path": "Include/graminit.h",
+      "sha256": "e70f1e459596b02bb508feee4a880f4529a335e8d531051fe632a906cd548325",
+      "git_blob": "40d531e8a15db4b6c3cb0dcd88b2f85fea0c5eb3",
+      "bytes": 1917
+    },
+    {
+      "path": "Include/grammar.h",
+      "sha256": "116e6e35bb0575d58ae6392ee9f48c56ee48f90b0ea6be4f69ef4803d137e9a4",
+      "git_blob": "decf2e6126bcd77f68d86b1060511447ad77fdfd",
+      "bytes": 2051
+    },
+    {
+      "path": "Include/import.h",
+      "sha256": "6b0e64f1c41a95e83bade0823678e9caeacd7c25f6f0681760f8adeaf6ddaa94",
+      "git_blob": "89f51b55d55854b82d670e5e2fe197179464bb50",
+      "bytes": 2223
+    },
+    {
+      "path": "Include/intobject.h",
+      "sha256": "f5f80822bbfd373ba6b5206780818c69037387dd2c3ea20dfb6689a7d3624e61",
+      "git_blob": "d1985748b3e3e16afeccaa0d468b6da02d3a5914",
+      "bytes": 2922
+    },
+    {
+      "path": "Include/intrcheck.h",
+      "sha256": "24b1387307edb48ac3268a5c5d62fcdbd46e602034e8bfc15f5f4e26bc9891a1",
+      "git_blob": "3b67ed0d5a4dd286d3b3c12b6d1bc52932f788b2",
+      "bytes": 274
+    },
+    {
+      "path": "Include/iterobject.h",
+      "sha256": "8557cbbd13244987d352eefb59ccf5538573850b86b43767c4b21b5702dc6270",
+      "git_blob": "4bd19c2909854debfaaaff4d3bec500f152bf874",
+      "bytes": 522
+    },
+    {
+      "path": "Include/listobject.h",
+      "sha256": "4fc440dc60158190855b27ab9a39cb3dc6238191045c86dd9cfa6d6509b34a98",
+      "git_blob": "f19b1c5e56c691be122423a10be57f3c7fc4e403",
+      "bytes": 2514
+    },
+    {
+      "path": "Include/longintrepr.h",
+      "sha256": "ec1301f9ac2d2c596352ac4cd533cb9893b62bb45f0757747050229c75eb0395",
+      "git_blob": "6425c30f39bca41154cb3e9e576b74287c667dd5",
+      "bytes": 3907
+    },
+    {
+      "path": "Include/longobject.h",
+      "sha256": "3283421f45fc335d3f9714fb5493d633e5d5360faecaec8a00a46580523cafe4",
+      "git_blob": "4e33ff2bb17ffd4596c4d7316b4e13df458e57dc",
+      "bytes": 5809
+    },
+    {
+      "path": "Include/marshal.h",
+      "sha256": "316ce8d2706be2e15d07a6effca444ae52992dd07a8f2f4fdb82dbb4a49ec5a1",
+      "git_blob": "411fdca36762554db242dd7f9257f107e8dd2653",
+      "bytes": 713
+    },
+    {
+      "path": "Include/memoryobject.h",
+      "sha256": "095d441554746f55cefa572baae235f7329521526a71210c2b382c3b2fd536d2",
+      "git_blob": "e6a5c4506b6069d2c00518fc79da3c6dee181304",
+      "bytes": 2823
+    },
+    {
+      "path": "Include/metagrammar.h",
+      "sha256": "32ecdf966c2744d6ce8ac2b891662b88339a99324e8dd105f7b3076830dfe7c8",
+      "git_blob": "15c8ef8f3f1ac02a1daf00e2c4922fcf353d0096",
+      "bytes": 253
+    },
+    {
+      "path": "Include/methodobject.h",
+      "sha256": "b43b0829933145595bf5b72d6db4f7a9de7f2ff5c7c86bc8fad901e16282b7b9",
+      "git_blob": "6e160b639007aba94d02433afbd0bc141ed67553",
+      "bytes": 3238
+    },
+    {
+      "path": "Include/modsupport.h",
+      "sha256": "d9ccd744d09e6f87eb08e00074094623685fcd5c77a0285a09874cd52b8d5bf5",
+      "git_blob": "d4dddef0b5902b6890e8a59219d90a77af564e12",
+      "bytes": 5024
+    },
+    {
+      "path": "Include/moduleobject.h",
+      "sha256": "8a4fe818280a686bc33f0f966a9df022f2d6133438ea020f5a59fa84a50d16e0",
+      "git_blob": "b387f5bfd49b6b449180d63583c1a09261f58094",
+      "bytes": 609
+    },
+    {
+      "path": "Include/node.h",
+      "sha256": "eae870890522792b32e6631ba88049b83c93f881460155b59696714f183d4a89",
+      "git_blob": "517c3dc43e3dafe808037a9b4d920ecde3b4e020",
+      "bytes": 938
+    },
+    {
+      "path": "Include/object.h",
+      "sha256": "df26c18419b66c9ff14f230feccedfddcfcc1688c741bed1f3469989ec6784b7",
+      "git_blob": "807b24188a75b233764d90c28c768350c73ea2fe",
+      "bytes": 39881
+    },
+    {
+      "path": "Include/objimpl.h",
+      "sha256": "4a1ad9b68e3bac2f928366a10f724237359e13dd97f7fe13f54e7ce184ffd3f9",
+      "git_blob": "cbf6bc3f87634c4b67d5f840d5447a1bbb1e56c7",
+      "bytes": 14333
+    },
+    {
+      "path": "Include/opcode.h",
+      "sha256": "2ba3d20bac6bf09bcefdbfd5fcc5bb175b599c634e0ac46c468d6d9a0b7279f3",
+      "git_blob": "9ed548729e6e928fa8f22f3821fa40ad6e0a5506",
+      "bytes": 4814
+    },
+    {
+      "path": "Include/osdefs.h",
+      "sha256": "9e72df40058774707f516bc712d2a2f436300e48a3154436fc67e472d0118a9f",
+      "git_blob": "77af9237546147ceec4640515bd9ee2aa5e43f32",
+      "bytes": 1059
+    },
+    {
+      "path": "Include/parsetok.h",
+      "sha256": "15816d2f8ab36bc2eaa9238da03bc0b217b5b921e9a59a321de9db393b4ce6a3",
+      "git_blob": "ec1eb6ff7d85992f0b1ffc7e9d5eb3395027efc2",
+      "bytes": 1780
+    },
+    {
+      "path": "Include/patchlevel.h",
+      "sha256": "af6d436e9fbe0f47b565da2a566f7be0888030440ee6af13fc539ac6dcc1b047",
+      "git_blob": "0ce6313fa94131ee9ba8cf96569dc40904bd0f5a",
+      "bytes": 1450
+    },
+    {
+      "path": "Include/pgen.h",
+      "sha256": "8f555eb83d0419232cbcb738a3f856433040833a798174007cf5e3a81b46901a",
+      "git_blob": "8a325ed07488f8aecce0eb2897c115c6fa5d9b19",
+      "bytes": 253
+    },
+    {
+      "path": "Include/pgenheaders.h",
+      "sha256": "3c9281d3654043f84937eb974a5c9c520c7af403cb2147e663ce1ae545568321",
+      "git_blob": "4843de6c023e48aca2fc7b132b5dbf2cd3064e13",
+      "bytes": 1180
+    },
+    {
+      "path": "Include/py_curses.h",
+      "sha256": "4bd2dc2a3d941502521f9bb3344682bbf8ad96b6a23cef405ce993e0863af605",
+      "git_blob": "eb77e35d8be7567a0713521771749e5dfeb252e2",
+      "bytes": 4273
+    },
+    {
+      "path": "Include/pyarena.h",
+      "sha256": "b8034c1c4f351ea44a47ae0197624a436f2d388d4b4f7b9f601b7140f8e17a3d",
+      "git_blob": "5f193feceeaa25bd8644454156703b680d63db59",
+      "bytes": 2693
+    },
+    {
+      "path": "Include/pycapsule.h",
+      "sha256": "643821931c41f74390b46a38f7ef37ee96b860cebe7ec943f6c5fcb87a18ed40",
+      "git_blob": "cd682fc7de6667ef78c670558640effe0ca41400",
+      "bytes": 1679
+    },
+    {
+      "path": "Include/pyctype.h",
+      "sha256": "80f147e3436a246f27507f4fe7d2ef94107227bec20ba67cfd893766e3efce53",
+      "git_blob": "673cf2eb0092a72b062d6bb58c5c47fbde43424c",
+      "bytes": 1268
+    },
+    {
+      "path": "Include/pydebug.h",
+      "sha256": "7d2b11a5f87d76d19c4c70fa0d98945cfa8208a32ac267f80cdf296a3a573794",
+      "git_blob": "0f45960f90f51106e87a3531f3acf0e535aa1a82",
+      "bytes": 1322
+    },
+    {
+      "path": "Include/pyerrors.h",
+      "sha256": "feaaa83f012c48ba55783e5b0eee00eadfcc744aec046a363c054fe076aa2d53",
+      "git_blob": "51134ef7b2522db84a44c8033bdd037dfa41c034",
+      "bytes": 11741
+    },
+    {
+      "path": "Include/pyexpat.h",
+      "sha256": "e662220bd7801ae74cbf306f971ebaeaa1b650dd6e05db575ad37f77dfddb8da",
+      "git_blob": "3fc5fa54da6376c5f95459d062a4eb9ec636e004",
+      "bytes": 2117
+    },
+    {
+      "path": "Include/pyfpe.h",
+      "sha256": "9b52ad06966c916e8d2a777e3da039dc88c7af462106f3b4645fd848c93c4b57",
+      "git_blob": "f9a15e622bab6b2da31e71bb0144116449b89cfd",
+      "bytes": 8471
+    },
+    {
+      "path": "Include/pygetopt.h",
+      "sha256": "a3c70c7dc20d56250e8b73d7eafcb0d330099586f670b047e6bacc519dac61f7",
+      "git_blob": "9860d360e1e68392764edbf8c69e4915ac855e37",
+      "bytes": 348
+    },
+    {
+      "path": "Include/pymacconfig.h",
+      "sha256": "06a284cd2ccccbac21c5aa2ce5ea1d05d04a4b5e5038e5d55c7fab260ab30e2c",
+      "git_blob": "9dde11bd58e2171be78ecf4d3423b1b231ac17ec",
+      "bytes": 2989
+    },
+    {
+      "path": "Include/pymactoolbox.h",
+      "sha256": "805275511e17eb590515dcaf02b38d38517b876101e4856f19263029cdfffa9e",
+      "git_blob": "6e48ca36a269a009d90bd62b30f2889e27c1708a",
+      "bytes": 8628
+    },
+    {
+      "path": "Include/pymath.h",
+      "sha256": "6a9773914c32e8319ccef143add699897e341aa5a57e52aff07bb07ce14fb817",
+      "git_blob": "b234f973f5e6dcde44e8bec0280d07fde6704cc3",
+      "bytes": 7332
+    },
+    {
+      "path": "Include/pymem.h",
+      "sha256": "acc3b4e15a8f50286dac56c09392cc79f6d8a61178a90e5d40dbd378cf59bfb0",
+      "git_blob": "2c239df590d7a5dd3dd5393977da25f68538c148",
+      "bytes": 4712
+    },
+    {
+      "path": "Include/pyport.h",
+      "sha256": "8350750d00d957b8ece608e6f7e268ff1796adcc87cc8cac058c014e20bb9656",
+      "git_blob": "35562a6a89e63d08c5daa37a143232cf235909d8",
+      "bytes": 32558
+    },
+    {
+      "path": "Include/pystate.h",
+      "sha256": "34d0a30acd73617034f43c9327c59c58b9e7cb15d7652184ae7c5d08351bfefc",
+      "git_blob": "f2cfc30208f5ef6ebed164c346dd5fcc5db7b4f6",
+      "bytes": 6403
+    },
+    {
+      "path": "Include/pystrcmp.h",
+      "sha256": "3e750424d684b35a8b6e8bfecefee5030625a3dde2199ec8b94df6ec8812fbe6",
+      "git_blob": "369c7e77ff6bce8f36cc602616fb4361c99a16c8",
+      "bytes": 463
+    },
+    {
+      "path": "Include/pystrtod.h",
+      "sha256": "9fa07ce7173e3ede8fc85a696ab871c55be78edfe69d4af6cfaac649352e1477",
+      "git_blob": "eec434f1bd1ebfc1906d7cf07abd843347fea12d",
+      "bytes": 1582
+    },
+    {
+      "path": "Include/pythonrun.h",
+      "sha256": "3a4fee64ab8a96020e4c791ea77e4932e13d76298aa572a13f4b68891349401a",
+      "git_blob": "f0f4e382e5ec836b460c04f539406094b7bf9964",
+      "bytes": 7234
+    },
+    {
+      "path": "Include/pythread.h",
+      "sha256": "160776c2e4f0a2e73ba749c2312d841cb7fbaeea7028671f79871d2efa3a0f05",
+      "git_blob": "dfd61575ea1095ae37cded560954a07c5ec3b215",
+      "bytes": 1155
+    },
+    {
+      "path": "Include/rangeobject.h",
+      "sha256": "2aca097b8389789451e82f944b365f6003c632e4fbf36b43800e315df6ace4ff",
+      "git_blob": "36c9cee5a87e4061446a9f8c6d4b46bbedf840d2",
+      "bytes": 646
+    },
+    {
+      "path": "Include/setobject.h",
+      "sha256": "5385fe6bdc799c025e911423cf1575628ef3fe60a51e624075e285a304afe387",
+      "git_blob": "52b07d52df1ce10ca424cabd501564d4eb9e6951",
+      "bytes": 3077
+    },
+    {
+      "path": "Include/sliceobject.h",
+      "sha256": "4afe019ad765f4310a503ff1789d244b4329572cf4dc3b6e68ff99cd5fa9d1a6",
+      "git_blob": "a10cc05f090e9036609cdc1faa7de98753c0888d",
+      "bytes": 1681
+    },
+    {
+      "path": "Include/stringobject.h",
+      "sha256": "ff7f4fe2ba17c080f32057148950372f50493abfc44c833cf14d885ff896d1c9",
+      "git_blob": "12cc093c629e973d0e5ecd83a9e9506826b179fe",
+      "bytes": 7922
+    },
+    {
+      "path": "Include/structmember.h",
+      "sha256": "024da3927cc64dc55fd7d1e2bc9bd2197777d61a9dbc99877c7859793e7298e2",
+      "git_blob": "fe5b44ea342addac4823c81ad22ad957b1e51d6c",
+      "bytes": 2901
+    },
+    {
+      "path": "Include/structseq.h",
+      "sha256": "a7e418b0285c945bca29dbfbd30a4de6316f6a914a53318ab3a8d79697e396b5",
+      "git_blob": "e662916fe4ca157404f5a7188c65aa0057964750",
+      "bytes": 862
+    },
+    {
+      "path": "Include/symtable.h",
+      "sha256": "1d2b9a3b87fafdb540298792a70676b340572ee217a6342c290f866ad094e167",
+      "git_blob": "e0a0be41b5ac7cf973778fd139ce11588ed821b5",
+      "bytes": 3724
+    },
+    {
+      "path": "Include/sysmodule.h",
+      "sha256": "5627f5fe3db5d16bc3bbb0a9c0207bc039f104ec253c2e617999558f1f6376a7",
+      "git_blob": "6787978055ba74608ecc60fcd90b53211a2e57f0",
+      "bytes": 865
+    },
+    {
+      "path": "Include/timefuncs.h",
+      "sha256": "23e5f4ed99a7360fa3491cd34498243a3c2c8c3c5ae8926303d2964d613da828",
+      "git_blob": "a9d26a77a12e76ae83e0b54a782198441ee3522d",
+      "bytes": 541
+    },
+    {
+      "path": "Include/token.h",
+      "sha256": "b70119f8a13c1086902af921176e53c13e6ae972342fcae5cb832f09e0879619",
+      "git_blob": "72659ac053fd2761e1929039bc5a7837b6c3752d",
+      "bytes": 1799
+    },
+    {
+      "path": "Include/traceback.h",
+      "sha256": "149a6bf816b1d896aaccb428fa8c3c6f41c9a43cc016f6b213d55888724295e1",
+      "git_blob": "e7943dae9698016009c45f38c3cb510afefd093c",
+      "bytes": 697
+    },
+    {
+      "path": "Include/tupleobject.h",
+      "sha256": "4287a18f17675487a236a6ad31c63f9f68d67621acdf620491901dfe75581335",
+      "git_blob": "a5ab733208b9299dfc4ac6fdc0b9a55ca267fd1c",
+      "bytes": 2175
+    },
+    {
+      "path": "Include/ucnhash.h",
+      "sha256": "b7eab6cb86589bd5cafdd5305928029be2f5944205e146d677e536aa546a2f1d",
+      "git_blob": "69b7774a97fc51f4d86ff771b46b7dff22a423a7",
+      "bytes": 924
+    },
+    {
+      "path": "Include/unicodeobject.h",
+      "sha256": "f8eb01e07e5710990dd563115cac98a5fc226fb9e785057c0cb174480da404c6",
+      "git_blob": "7781f9663015fbb8616b26f9b4922ef93e860b5f",
+      "bytes": 52169
+    },
+    {
+      "path": "Include/warnings.h",
+      "sha256": "748dc55a5dce8066504e8f4da01c16710f613d745a30aee769ecf2b8b6a9f066",
+      "git_blob": "0818d7a117eefc9af5611de5c5d0e3f9b480224c",
+      "bytes": 635
+    },
+    {
+      "path": "Include/weakrefobject.h",
+      "sha256": "afed2a2b7aa7013987f6c19c5aa9d2cdc9a8e7fa24a36ee598eacee3bc6644e7",
+      "git_blob": "e7c0eae5398dfaa60d1e0b8ac5a9e0b12759d2bb",
+      "bytes": 2801
+    }
+  ],
+  "stdlib": [
+    {
+      "path": "Lib/codecs.py",
+      "sha256": "d1117756af053b3a1080525a53b6031f61b4161eaa24d85d032f3b5dda49bfbf",
+      "bytes": 36143
+    },
+    {
+      "path": "Lib/encodings/__init__.py",
+      "sha256": "aa6898ce3b7bf005a4d7f8e113b557323c8f20219d08f6cae1d94a70fef5a768",
+      "bytes": 5698
+    },
+    {
+      "path": "Lib/encodings/aliases.py",
+      "sha256": "14801be3caa7077d1d3d3abc0088b67ce1bb5150c8a9b33c59233193d3f8832c",
+      "bytes": 14848
+    },
+    {
+      "path": "Lib/encodings/utf_8.py",
+      "sha256": "ba0cac060269583523ca9506473a755203037c57d466a11aa89a30a5f6756f3d",
+      "bytes": 1005
+    },
+    {
+      "path": "Lib/encodings/ascii.py",
+      "sha256": "578aa1173f7cc60dad2895071287fe6182bd14787b3fbf47a6c7983dfe3675e3",
+      "bytes": 1248
+    },
+    {
+      "path": "Lib/encodings/latin_1.py",
+      "sha256": "b75503e532a27c636477396c855209ff5f3036536d2a4bede0a576c89382b60c",
+      "bytes": 1264
+    }
+  ],
+  "license": {
+    "path": "LICENSE",
+    "sha256": "de4d1f2d2ad5ad0cfd1657a106476b31cb5db5ef9d1ff842b237c0c81f0c8a23"
+  },
+  "minimum_ios": "15.0",
+  "scope": "Core initialization, sys/codecs/encodings, own C++ built-in, Unicode roundtrip and finalize; no complete stdlib claim"
+}

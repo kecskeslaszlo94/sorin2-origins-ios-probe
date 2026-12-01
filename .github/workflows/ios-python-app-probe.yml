@@ -1,0 +1,271 @@
+name: Own Python 2.7 iOS app build probe
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: App and matching Python library target
+        required: true
+        default: device
+        type: choice
+        options:
+          - device
+          - simulator
+      library_run:
+        description: Numeric run ID in this repository containing the verified Python library
+        required: true
+        type: number
+      library_attempt:
+        description: Source run attempt used in the Python artifact name
+        required: true
+        default: 1
+        type: number
+      library_sha256:
+        description: Independently verified target libpython2.7.a SHA256 (64 hex digits)
+        required: true
+        type: string
+      pyconfig_sha256:
+        description: Independently verified matching target pyconfig.h SHA256 (64 hex digits)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  python-app:
+    if: ${{ github.event.repository.private == false }}
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      TARGET: ${{ inputs.target || 'device' }}
+      LIBRARY_RUN: ${{ inputs.library_run }}
+      LIBRARY_ATTEMPT: ${{ inputs.library_attempt }}
+      LIBRARY_SHA256: ${{ inputs.library_sha256 }}
+      PYCONFIG_SHA256: ${{ inputs.pyconfig_sha256 }}
+      REPOSITORY: ${{ github.repository }}
+      CI_EVIDENCE: work/20261201_python_app_probe/ci-evidence
+      CI_DOWNLOAD: work/20261201_python_app_probe/download
+      CI_SOURCE: work/20261201_python_app_probe/cpython
+      GIT_TERMINAL_PROMPT: '0'
+    defaults:
+      run:
+        working-directory: ios_port
+        shell: bash
+    steps:
+      - name: Checkout own public app source
+        id: checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Validate explicit inputs before artifact requests
+        id: inputs
+        run: |
+          set -euo pipefail
+          mkdir -p "$CI_EVIDENCE"
+          die() { printf 'INPUT ERROR: %s\n' "$1" >&2; exit 1; }
+          case "$TARGET" in device|simulator) ;; *) die 'Invalid target.' ;; esac
+          [[ "$LIBRARY_RUN" =~ ^[1-9][0-9]*$ ]] || die 'Run ID must be a positive decimal integer.'
+          [[ "$LIBRARY_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || die 'Attempt must be a positive decimal integer.'
+          [[ "$LIBRARY_SHA256" =~ ^[[:xdigit:]]{64}$ ]] || die 'Library SHA256 must be exactly 64 hex digits.'
+          [[ "$PYCONFIG_SHA256" =~ ^[[:xdigit:]]{64}$ ]] || die 'pyconfig SHA256 must be exactly 64 hex digits.'
+          [[ "$REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die 'Invalid repository context.'
+          artifact="python27-stock-evidence-${LIBRARY_RUN}-${LIBRARY_ATTEMPT}"
+          printf 'library_artifact=%s\n' "$artifact" >> "$GITHUB_OUTPUT"
+          printf 'build_date=%s\n' "$(date -u '+%Y%m%d')" >> "$GITHUB_OUTPUT"
+          printf 'repository=%s\ntarget=%s\nlibrary_run=%s\nlibrary_attempt=%s\nlibrary_artifact=%s\nlibrary_sha256=%s\npyconfig_sha256=%s\n' \
+            "$REPOSITORY" "$TARGET" "$LIBRARY_RUN" "$LIBRARY_ATTEMPT" "$artifact" "$LIBRARY_SHA256" "$PYCONFIG_SHA256" > "$CI_EVIDENCE/REQUEST.txt"
+
+      - name: Inspect native ARM64 toolchain and own source
+        id: preflight
+        run: |
+          set -euo pipefail
+          {
+            test "$(uname -s)" = Darwin
+            test "$(uname -m)" = arm64
+            sw_vers
+            xcode-select -p
+            xcodebuild -version
+            case "$TARGET" in device) sdk=iphoneos ;; simulator) sdk=iphonesimulator ;; esac
+            xcrun --sdk "$sdk" --show-sdk-version
+            xcrun --sdk "$sdk" --find clang++
+            gh --version
+            python3 --version
+            df -h /
+            git rev-parse HEAD
+            git status --porcelain=v1 --untracked-files=all
+            workflow_path="${GITHUB_WORKFLOW_REF#"$REPOSITORY/"}"
+            workflow_path="${workflow_path%%@*}"
+            case "$workflow_path" in .github/workflows/*) ;; *) exit 1 ;; esac
+            test -f "../$workflow_path"
+            cp "../$workflow_path" "$CI_EVIDENCE/WORKFLOW.yml"
+            shasum -a 256 "$CI_EVIDENCE/WORKFLOW.yml"
+            find source/ios/python_app_probe -type f -print | sort | while IFS= read -r file; do shasum -a 256 "$file"; done
+            shasum -a 256 tools/ios/build_python_app_probe.sh
+          } 2>&1 | tee "$CI_EVIDENCE/preflight.log"
+
+      - name: Download exact Python evidence artifact from this repository
+        id: download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LIBRARY_ARTIFACT: ${{ steps.inputs.outputs.library_artifact }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$CI_DOWNLOAD"
+          {
+            gh run view "$LIBRARY_RUN" --repo "$REPOSITORY" --json databaseId,headSha,status,conclusion,url > "$CI_EVIDENCE/SOURCE_RUN.json"
+            gh api --paginate --slurp "repos/$REPOSITORY/actions/runs/$LIBRARY_RUN/artifacts?per_page=100" > "$CI_EVIDENCE/SOURCE_ARTIFACTS.json"
+            python3 - <<'PY'
+          import json, os, pathlib
+          root=pathlib.Path(os.environ['CI_EVIDENCE'])
+          run=json.loads((root/'SOURCE_RUN.json').read_text())
+          if str(run['databaseId']) != os.environ['LIBRARY_RUN'] or run['status'] != 'completed':
+              raise SystemExit('Source run does not match or is not complete')
+          items=[a for page in json.loads((root/'SOURCE_ARTIFACTS.json').read_text()) for a in page['artifacts']]
+          matches=[a for a in items if a['name']==os.environ['LIBRARY_ARTIFACT']]
+          if len(matches)!=1 or matches[0]['expired']:
+              raise SystemExit('Exact Python artifact is missing, ambiguous or expired')
+          source=matches[0].get('workflow_run', {})
+          if source and str(source.get('id')) != os.environ['LIBRARY_RUN']:
+              raise SystemExit('Artifact belongs to another run')
+          print('Same-repository run and exact Python artifact: PASS')
+          PY
+            gh run download "$LIBRARY_RUN" --repo "$REPOSITORY" --name "$LIBRARY_ARTIFACT" --dir "$CI_DOWNLOAD"
+          } 2>&1 | tee "$CI_EVIDENCE/download.log"
+
+      - name: Select fixed flat target library and generated config
+        id: select
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' 2>&1 | tee "$CI_EVIDENCE/selection.log"
+          import hashlib, json, os, pathlib
+          root=pathlib.Path(os.environ['CI_DOWNLOAD']).resolve(strict=True)
+          sdk='iphoneos' if os.environ['TARGET']=='device' else 'iphonesimulator'
+          def checked(name):
+              path=root/name
+              resolved=path.resolve(strict=True)
+              try: resolved.relative_to(root)
+              except ValueError: raise SystemExit('Artifact path escapes root')
+              if '\n' in str(resolved) or '\r' in str(resolved): raise SystemExit('Line break in artifact path')
+              if path.is_symlink() or any(parent.is_symlink() for parent in path.parents): raise SystemExit('Symlinked artifact path')
+              if not resolved.is_file(): raise SystemExit('Expected regular artifact file: '+name)
+              return resolved
+          for path in root.rglob('*'):
+              if path.is_symlink(): raise SystemExit('Symlink in artifact tree')
+          required=('RECEIPT.json','ARTIFACTS.sha256','INPUTS.before.sha256','INPUTS.after.sha256',
+                    'libraries/'+sdk+'-libpython2.7.a',sdk+'-pyconfig.h')
+          files={name:checked(name) for name in required}
+          manifest={}
+          for line in files['ARTIFACTS.sha256'].read_text().splitlines():
+              digest,name=line.split(None,1)
+              if name.startswith('./'): name=name[2:]
+              if name in manifest: raise SystemExit('Duplicate manifest path')
+              manifest[name]=digest.lower()
+          def sha(path):
+              digest=hashlib.sha256()
+              with path.open('rb') as handle:
+                  for block in iter(lambda:handle.read(1024*1024),b''): digest.update(block)
+              return digest.hexdigest()
+          for name,path in files.items():
+              if name!='ARTIFACTS.sha256' and manifest.get(name)!=sha(path):
+                  raise SystemExit('Published artifact hash mismatch: '+name)
+          library=files['libraries/'+sdk+'-libpython2.7.a']; config=files[sdk+'-pyconfig.h']
+          if sha(library)!=os.environ['LIBRARY_SHA256'].lower() or sha(config)!=os.environ['PYCONFIG_SHA256'].lower():
+              raise SystemExit('Independent library/config hash mismatch')
+          receipt=json.loads(files['RECEIPT.json'].read_text())
+          expected={'run_id':'ci-'+os.environ['LIBRARY_RUN']+'-'+os.environ['LIBRARY_ATTEMPT'],
+                    'cpython_commit':'8d21aa21f2cbc6d50aab3f420bb23be1d081dac4',
+                    'cpython_tree':'8133f47ade097d9fa33954a0211ea16b9088bfd3',
+                    'upstream':'verified','inputs':'unchanged',
+                    sdk+'_configure_and_static_library':'static-library-verified-not-executed'}
+          for key,value in expected.items():
+              if receipt.get(key)!=value: raise SystemExit('Python receipt mismatch: '+key)
+          if files['INPUTS.before.sha256'].read_bytes()!=files['INPUTS.after.sha256'].read_bytes():
+              raise SystemExit('Source build inputs changed')
+          selected={'library':str(library),'pyconfig':str(config),'evidence':str(root),
+                    'sdk':sdk,'library_sha256':sha(library),'pyconfig_sha256':sha(config)}
+          (pathlib.Path(os.environ['CI_EVIDENCE'])/'SELECTED_INPUTS.json').write_text(json.dumps(selected,indent=2)+'\n')
+          with open(os.environ['GITHUB_OUTPUT'],'a') as output:
+              for key in ('library','pyconfig','evidence'): output.write(key+'='+selected[key]+'\n')
+          print('Fixed flat paths, matching receipt, library and config hashes: PASS')
+          PY
+
+      - name: Fetch and verify only pinned public CPython source
+        id: upstream
+        env:
+          GIT_ASKPASS: /usr/bin/false
+        run: |
+          set -euo pipefail
+          {
+            test ! -e "$CI_SOURCE"
+            git init "$CI_SOURCE"
+            git -C "$CI_SOURCE" remote add origin https://github.com/python/cpython.git
+            git -C "$CI_SOURCE" -c credential.helper= -c http.extraHeader= fetch --depth=1 origin 8d21aa21f2cbc6d50aab3f420bb23be1d081dac4
+            git -C "$CI_SOURCE" checkout --detach FETCH_HEAD
+            test "$(git -C "$CI_SOURCE" remote get-url origin)" = https://github.com/python/cpython.git
+            test "$(git -C "$CI_SOURCE" rev-parse HEAD)" = 8d21aa21f2cbc6d50aab3f420bb23be1d081dac4
+            test "$(git -C "$CI_SOURCE" rev-parse 'HEAD^{tree}')" = 8133f47ade097d9fa33954a0211ea16b9088bfd3
+            git -C "$CI_SOURCE" diff --exit-code
+            git -C "$CI_SOURCE" diff --cached --exit-code
+            test -z "$(git -C "$CI_SOURCE" status --porcelain=v1 --untracked-files=all)"
+            printf 'Pinned public CPython HEAD/tree and clean source: PASS\n'
+          } 2>&1 | tee "$CI_EVIDENCE/upstream.log"
+
+      - name: Build own Python app without signing or execution
+        id: build
+        env:
+          SELECTED_LIBRARY: ${{ steps.select.outputs.library }}
+          SELECTED_CONFIG: ${{ steps.select.outputs.pyconfig }}
+          SELECTED_EVIDENCE: ${{ steps.select.outputs.evidence }}
+          BUILD_DATE: ${{ steps.inputs.outputs.build_date }}
+        run: |
+          set -euo pipefail
+          case "$TARGET" in device) sdk=iphoneos ;; simulator) sdk=iphonesimulator ;; esac
+          bash tools/ios/build_python_app_probe.sh "$TARGET" --sdk "$sdk" \
+            --python-source "$PWD/$CI_SOURCE" --evidence-dir "$SELECTED_EVIDENCE" \
+            --library "$SELECTED_LIBRARY" --library-sha256 "$LIBRARY_SHA256" \
+            --pyconfig "$SELECTED_CONFIG" --pyconfig-sha256 "$PYCONFIG_SHA256" \
+            --date "$BUILD_DATE" 2>&1 | tee "$CI_EVIDENCE/build-entry.log"
+
+      - name: Verify pinned source stayed clean even if the build failed
+        id: upstream_after
+        if: ${{ always() && steps.upstream.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          {
+            test "$(git -C "$CI_SOURCE" rev-parse HEAD)" = 8d21aa21f2cbc6d50aab3f420bb23be1d081dac4
+            test "$(git -C "$CI_SOURCE" rev-parse 'HEAD^{tree}')" = 8133f47ade097d9fa33954a0211ea16b9088bfd3
+            test -z "$(git -C "$CI_SOURCE" status --porcelain=v1 --untracked-files=all)"
+            printf 'Pinned CPython source remains clean: PASS\n'
+          } 2>&1 | tee "$CI_EVIDENCE/upstream-after.log"
+
+      - name: Upload successful unsigned Python app candidate
+        if: ${{ always() && steps.build.outcome == 'success' && steps.upstream_after.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: origins-python-app-${{ env.TARGET }}-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ios_port/build/*_python_app_probe/*/artifacts/*.app.tar.gz
+            ios_port/build/*_python_app_probe/*/artifacts/*.ipa
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Preserve own source and complete diagnostics, including failures
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: python-app-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ios_port/source/ios/python_app_probe/
+            ios_port/tools/ios/build_python_app_probe.sh
+            ios_port/work/20261201_python_app_probe/ci-evidence/
+            ios_port/build/*_python_app_probe/*/*.txt
+            ios_port/build/*_python_app_probe/*/*.json
+            ios_port/build/*_python_app_probe/*/*.sha256
+            ios_port/build/*_python_app_probe/*/COMMANDS.sh
+            ios_port/build/*_python_app_probe/*/build.log
+          if-no-files-found: ignore
+          retention-days: 1
