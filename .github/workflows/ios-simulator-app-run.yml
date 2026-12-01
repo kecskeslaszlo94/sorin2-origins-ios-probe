@@ -21,6 +21,12 @@ on:
         description: Independently verified app tar.gz SHA256
         required: true
         type: string
+      simulator_arch:
+        description: Python simulator CPU (graphics remains ARM64)
+        required: true
+        default: arm64
+        type: choice
+        options: [arm64, x86_64]
 
 permissions:
   contents: read
@@ -29,10 +35,11 @@ permissions:
 jobs:
   simulator:
     if: ${{ github.event.repository.private == false }}
-    runs-on: macos-26
+    runs-on: ${{ inputs.simulator_arch == 'x86_64' && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 20
     env:
       KIND: ${{ inputs.kind }}
+      SIMULATOR_ARCH: ${{ inputs.simulator_arch || 'arm64' }}
       APP_RUN: ${{ inputs.app_run }}
       APP_ATTEMPT: ${{ inputs.attempt }}
       ARCHIVE_SHA256: ${{ inputs.archive_sha256 }}
@@ -57,12 +64,20 @@ jobs:
         run: |
           set -euo pipefail
           case "$KIND" in graphics|python) ;; *) exit 1 ;; esac
+          case "$SIMULATOR_ARCH" in arm64|x86_64) ;; *) exit 1 ;; esac
+          if [ "$SIMULATOR_ARCH" = x86_64 ]; then [ "$KIND" = python ] || exit 1; fi
           [[ "$APP_RUN" =~ ^[1-9][0-9]*$ ]]
           [[ "$APP_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
           [[ "$ARCHIVE_SHA256" =~ ^[[:xdigit:]]{64}$ ]]
           [[ "$REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]
           test "$(uname -s)" = Darwin
-          test "$(uname -m)" = arm64
+          test "$(uname -m)" = "$SIMULATOR_ARCH"
+          if [ "$SIMULATOR_ARCH" = x86_64 ]; then
+            export DEVELOPER_DIR=/Applications/Xcode_26.2.app/Contents/Developer
+            test -d "$DEVELOPER_DIR"
+            xcodebuild -version | grep -Eq '^Xcode 26\.2$'
+            printf 'DEVELOPER_DIR=%s\n' "$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          fi
           test ! -e "$BASE"
           mkdir -p "$BASE/source" "$BASE/download"
           gh api "repos/$REPOSITORY/actions/runs/$APP_RUN/attempts/$APP_ATTEMPT" > "$BASE/source-run.raw.json"
@@ -89,10 +104,22 @@ jobs:
           if item.get('workflow_run',{}).get('head_sha')!=run['head_sha']: raise SystemExit('Artifact commit mismatch')
           digest=item.get('digest','')
           if not re.fullmatch(r'sha256:[0-9a-f]{64}',digest): raise SystemExit('GitHub artifact digest required')
-          selected={**required,'repository':repo,'head_sha':run['head_sha'],'artifact_name':expected,
+          selected={**required,'repository':repo,'head_sha':run['head_sha'],'artifact_name':expected,'architecture':os.environ['SIMULATOR_ARCH'],
                     'artifact_id':item['id'],'zip_digest':digest,'app_tar_sha256':os.environ['ARCHIVE_SHA256'].lower()}
+          if os.environ['KIND']=='python':
+              evidence_name='python-app-evidence-'+os.environ['APP_RUN']+'-'+os.environ['APP_ATTEMPT']
+              evidence=[a for a in artifacts if a['name']==evidence_name]
+              if len(evidence)!=1 or evidence[0]['expired']: raise SystemExit('Exact Python app evidence required')
+              ev=evidence[0]; evrun=ev.get('workflow_run',{})
+              if evrun.get('id')!=int(os.environ['APP_RUN']) or evrun.get('head_sha')!=run['head_sha']:
+                  raise SystemExit('Python evidence run/source SHA mismatch')
+              if not isinstance(ev['id'],int) or ev['size_in_bytes']>512*1024*1024: raise SystemExit('Invalid evidence artifact')
+              if not re.fullmatch(r'sha256:[0-9a-f]{64}',ev.get('digest','')): raise SystemExit('Python evidence digest required')
+              selected.update(evidence_artifact_id=ev['id'],evidence_zip_digest=ev['digest'])
           (base/'source/SELECTION.json').write_text(json.dumps(selected,indent=2)+'\n')
           with open(os.environ['GITHUB_OUTPUT'],'a') as f: f.write('artifact_id='+str(item['id'])+'\n')
+          if os.environ['KIND']=='python':
+              with open(os.environ['GITHUB_OUTPUT'],'a') as f: f.write('evidence_artifact_id='+str(selected['evidence_artifact_id'])+'\n')
           PY
 
       - name: Download and verify only the selected app archive
@@ -109,7 +136,7 @@ jobs:
           package=base/'download/artifact.zip'
           if hashlib.sha256(package.read_bytes()).hexdigest()!=selected['zip_digest'].split(':')[1]: raise SystemExit('ZIP digest mismatch')
           stem='OriginsGraphicsProbe' if os.environ['KIND']=='graphics' else 'OriginsPythonProbe'
-          expected=stem+'-simulator-arm64-unsigned.app.tar.gz'
+          expected=stem+'-simulator-'+os.environ['SIMULATOR_ARCH']+'-unsigned.app.tar.gz'
           with zipfile.ZipFile(package) as z:
               members=z.infolist(); seen=set(); files=[]
               if len(members)>512: raise SystemExit('Too many ZIP members')
@@ -129,13 +156,89 @@ jobs:
           print('Same-repository app archive and independent SHA256 verified.')
           PY
 
+      - name: Select authenticated Python app mode and pinned closure
+        id: python_evidence
+        if: ${{ env.KIND == 'python' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVIDENCE_ARTIFACT_ID: ${{ steps.source.outputs.evidence_artifact_id }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPOSITORY/actions/artifacts/$EVIDENCE_ARTIFACT_ID/zip" > "$BASE/download/python-evidence.zip"
+          python3 - <<'PY'
+          import hashlib,json,os,pathlib,re,stat,zipfile
+          base=pathlib.Path(os.environ['BASE']); selected=json.loads((base/'source/SELECTION.json').read_text())
+          archive=base/'download/python-evidence.zip'
+          if hashlib.sha256(archive.read_bytes()).hexdigest()!=selected['evidence_zip_digest'].split(':')[1]:
+              raise SystemExit('Python evidence ZIP digest mismatch')
+          dest=base/'download/python-evidence'; dest.mkdir()
+          with zipfile.ZipFile(archive) as z:
+              entries={}
+              for entry in z.infolist():
+                  p=pathlib.PurePosixPath(entry.filename)
+                  if p.is_absolute() or '..' in p.parts or '\\' in entry.filename or entry.filename in entries or stat.S_ISLNK(entry.external_attr>>16):
+                      raise SystemExit('Unsafe evidence ZIP path')
+                  entries[entry.filename]=entry
+              if len(entries)>4096: raise SystemExit('Oversized evidence inventory')
+              receipts=[p for p in entries if re.fullmatch(r'build/[0-9]{8}_python_app_probe/simulator/BUILD_RECEIPT.txt',p)]
+              if len(receipts)!=1: raise SystemExit('Exactly one simulator app build receipt required')
+              prefix=receipts[0].rsplit('/',1)[0]+'/'
+              wanted={name:prefix+name for name in ('BUILD_RECEIPT.txt','PYTHON_INPUT.json','ARTIFACTS.sha256','SOURCES.before.sha256','SOURCES.after.sha256')}
+              wanted.update({name:'source/ios/python_app_probe/'+name for name in ('UPSTREAM.json','probe_smoke.py','CPYTHON-LICENSE.txt')})
+              for name,path in wanted.items():
+                  entry=entries.get(path)
+                  if entry is None or entry.is_dir() or entry.file_size>8*1024*1024: raise SystemExit('Missing/oversized evidence file: '+name)
+                  (dest/name).write_bytes(z.read(entry))
+          def hashes(text):
+              result={}
+              for line in text.splitlines():
+                  digest,name=line.split(None,1)
+                  if name.startswith('./'): name=name[2:]
+                  if name in result or not re.fullmatch(r'[0-9a-f]{64}',digest): raise SystemExit('Invalid hash manifest')
+                  result[name]=digest
+              return result
+          before=(dest/'SOURCES.before.sha256').read_bytes()
+          if before!=(dest/'SOURCES.after.sha256').read_bytes(): raise SystemExit('Python app source drift')
+          source_hashes=hashes(before.decode())
+          for name in ('UPSTREAM.json','probe_smoke.py','CPYTHON-LICENSE.txt'):
+              if source_hashes.get('source/ios/python_app_probe/'+name)!=hashlib.sha256((dest/name).read_bytes()).hexdigest():
+                  raise SystemExit('Python app source binding mismatch')
+          fields={}
+          for line in (dest/'BUILD_RECEIPT.txt').read_text().splitlines():
+              if '=' not in line: continue
+              key,value=line.split('=',1)
+              if key in fields: raise SystemExit('Duplicate app receipt field')
+              fields[key]=value
+          module_set=fields.get('module_set')
+          if module_set not in ('core','base7','game_boot'): raise SystemExit('Unknown verified module set')
+          if fields.get('status')!='python_app_candidate_built' or fields.get('platform')!='simulator' or fields.get('architecture')!=os.environ['SIMULATOR_ARCH']:
+              raise SystemExit('App receipt target mismatch')
+          meta=json.loads((dest/'UPSTREAM.json').read_text())
+          if (meta.get('commit'),meta.get('tree'))!=('8d21aa21f2cbc6d50aab3f420bb23be1d081dac4','8133f47ade097d9fa33954a0211ea16b9088bfd3'):
+              raise SystemExit('Unexpected Python upstream pin')
+          tar_name='OriginsPythonProbe-simulator-'+os.environ['SIMULATOR_ARCH']+'-unsigned.app.tar.gz'
+          if hashes((dest/'ARTIFACTS.sha256').read_text()).get(tar_name)!=selected['app_tar_sha256']:
+              raise SystemExit('App evidence does not bind selected tar')
+          provenance={'source_sha':selected['head_sha'],'source_run':selected['id'],
+                      'evidence_zip_digest':selected['evidence_zip_digest'],'app_tar_sha256':selected['app_tar_sha256'],
+                      'architecture':os.environ['SIMULATOR_ARCH'],'module_set':module_set,
+                      'files':{name:hashlib.sha256((dest/name).read_bytes()).hexdigest() for name in wanted}}
+          (dest/'PROVENANCE.json').write_text(json.dumps(provenance,indent=2)+'\n')
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f: f.write('module_set='+module_set+'\n')
+          print('Same-run/source app evidence, exact module_set and tar binding: PASS')
+          PY
+
       - name: Boot own simulator, install, launch and capture screenshot
         id: run
         timeout-minutes: 7
+        env:
+          VERIFIED_MODULE_SET: ${{ steps.python_evidence.outputs.module_set }}
         run: |
           set -euo pipefail
+          args=(--simulator-arch "$SIMULATOR_ARCH")
+          if [ "$KIND" = python ]; then args+=(--module-set "$VERIFIED_MODULE_SET" --python-evidence "$PWD/$BASE/download/python-evidence"); fi
           bash tools/ios/run_simulator_app_probe.sh "$KIND" --archive "$BASE/download/app.tar.gz" \
-            --sha256 "$ARCHIVE_SHA256" --output "$PWD/$BASE/runtime"
+            --sha256 "$ARCHIVE_SHA256" --output "$PWD/$BASE/runtime" "${args[@]}"
 
       - name: Ensure only this run's simulator is removed
         if: ${{ always() && steps.checkout.outcome == 'success' }}

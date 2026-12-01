@@ -1,5 +1,16 @@
 # CPython 2.7.18 iOS static-library probe
 
+## Aktuális állapot – 2026-12-01
+
+Az ARM64 iPhone- és szimulátorkönyvtár core, base7 és game_boot módja lefordult és külön artifactellenőrzést kapott. A game_boot 34 beépített modult tartalmaz. Ez fordítási és ABI-bizonyíték; iOS-interpreterfutást nem igazol.
+
+A helper natív ARM64 vagy Intel macOS hoston használható. Alapértelmezés: `--target both --simulator-arch arm64`. Az új, külön mért x86_64 szimulátorág: `--target simulator --simulator-arch x86_64`, kizárólag Intel hoston. A készülékes cél mindig ARM64. Az első x86_64 Apple-build folyamatban van, sikere még nem igazolt.
+
+Mindkét architektúra saját SDK-mérést, generált pyconfigot, célplatformot és statikus könyvtárat igényel. ARM-könyvtár átnevezése nem támogatott. A `--module-set core|base7|game_boot` választás és a 20 perces public CI-határ megmarad. Helyi kimenetet a script nem ír felül; nincs signing vagy telepítés.
+
+Az alábbi rész az eredeti ARM64 alapút és korábbi hibajavítások történeti leírása. Aktuális futásazonosító, hash és nyitott kapu: `docs/STATE.md` és az adott run nyugtája.
+
+## Eredeti alapút és hibajavítások (történeti)
 Önálló, upstream-only kompatibilitási próba. Nincs játékforrás, Android
 adapter, előre gyártott pyconfig, signing vagy telepítés. A commit/tree és
 a sorrendben alkalmazott patchek hash-e az `UPSTREAM.json` fájlban van.

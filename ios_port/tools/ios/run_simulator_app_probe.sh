@@ -8,11 +8,13 @@ script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 root=$(cd "$script_dir/../.." && pwd -P)
 usage() {
     echo 'Usage: run_simulator_app_probe.sh graphics|python --archive FILE --sha256 HEX --output NEW_DIRECTORY'
+    echo '       [--simulator-arch arm64|x86_64] [--module-set core|base7|game_boot] [--python-evidence DIRECTORY]'
     echo '       run_simulator_app_probe.sh --cleanup-only OUTPUT_DIRECTORY [OWNER_TOKEN]'
     echo 'Exit 0 means screenshot captured and own simulator deleted; launch may be unconfirmed. NOT functional PASS.'
 }
 if [ "${1:-}" = --help ]; then usage; exit 0; fi
 mode=run; kind=; archive=; digest=; output=; token=
+simulator_arch=arm64; module_set=core; python_evidence=; arch_seen=no; module_seen=no
 if [ "${1:-}" = --cleanup-only ]; then
     [ "$#" -ge 2 ] && [ "$#" -le 3 ] || { usage; exit 2; }
     mode=cleanup; output=$2; token=${3:-}
@@ -26,11 +28,28 @@ else
             --archive) [ -z "$archive" ] || exit 2; archive=$2 ;;
             --sha256) [ -z "$digest" ] || exit 2; digest=$2 ;;
             --output) [ -z "$output" ] || exit 2; output=$2 ;;
+            --simulator-arch) [ "$arch_seen" = no ] || exit 2; simulator_arch=$2; arch_seen=yes ;;
+            --module-set) [ "$module_seen" = no ] || exit 2; module_set=$2; module_seen=yes ;;
+            --python-evidence) [ -z "$python_evidence" ] || exit 2; python_evidence=$2 ;;
             *) usage; exit 2 ;;
         esac
         shift 2
     done
     [ -n "$archive" ] && [ -n "$output" ] && [[ "$digest" =~ ^[[:xdigit:]]{64}$ ]] || { usage; exit 2; }
+    case "$simulator_arch" in arm64|x86_64) ;; *) usage; exit 2 ;; esac
+    case "$module_set" in core|base7|game_boot) ;; *) usage; exit 2 ;; esac
+    if [ "$kind" = graphics ]; then
+        [ "$simulator_arch" = arm64 ] && [ "$module_set" = core ] && [ -z "$python_evidence" ] || { usage; exit 2; }
+    elif [ "$simulator_arch" = x86_64 ] || [ "$module_set" != core ]; then
+        [ -n "$python_evidence" ] || { echo 'Verified Python app evidence required.' >&2; exit 2; }
+    fi
+    if [ "$simulator_arch" = x86_64 ]; then
+        selected_developer=/Applications/Xcode_26.2.app/Contents/Developer
+        [ -z "${DEVELOPER_DIR:-}" ] || [ "$DEVELOPER_DIR" = "$selected_developer" ] || {
+            echo 'Unexpected DEVELOPER_DIR for Intel runtime.' >&2; exit 2;
+        }
+        export DEVELOPER_DIR="$selected_developer"
+    fi
     token=$(python3 -c 'import uuid; print(uuid.uuid4())')
     finish() {
         code=$?
@@ -46,10 +65,10 @@ else
     trap 'exit 143' TERM
     trap 'exit 129' HUP
 fi
-python3 - "$mode" "$root" "$kind" "$archive" "$digest" "$output" "$token" <<'PY_SIMULATOR'
+python3 - "$mode" "$root" "$kind" "$archive" "$digest" "$output" "$token" "$simulator_arch" "$module_set" "$python_evidence" <<'PY_SIMULATOR'
 import hashlib, json, os, pathlib, plistlib, re, shutil, struct, subprocess, sys, tarfile, time, uuid
 
-mode, root, kind, archive, expected, output, token = sys.argv[1:]
+mode, root, kind, archive, expected, output, token, simulator_arch, module_set, python_evidence = sys.argv[1:]
 root = pathlib.Path(root).resolve()
 raw_out = pathlib.Path(output).absolute()
 if any(p.is_symlink() for p in (raw_out, *raw_out.parents)):
@@ -64,6 +83,16 @@ if any(c in str(out) for c in '\r\n'):
 if subprocess.check_output(['uname', '-s'], text=True).strip() != 'Darwin':
     raise SystemExit('Requires macOS; no simulator action attempted')
 deadline = time.monotonic() + 240
+if mode == 'run' and simulator_arch == 'x86_64':
+    if kind != 'python' or subprocess.check_output(['uname','-m'],text=True).strip() != 'x86_64':
+        raise SystemExit('x86_64 runtime is Python-only on an Intel host')
+    selected='/Applications/Xcode_26.2.app/Contents/Developer'
+    if not pathlib.Path(selected).is_dir(): raise SystemExit('Installed Xcode26.2 required; no download allowed')
+    if os.environ.get('DEVELOPER_DIR') not in (None,'',selected):
+        raise SystemExit('Unexpected DEVELOPER_DIR for Intel runtime')
+    os.environ['DEVELOPER_DIR']=selected
+    if not re.search(r'^Xcode 26\.2$',subprocess.check_output(['xcodebuild','-version'],text=True,timeout=15),re.M):
+        raise SystemExit('Selected Xcode is not26.2')
 
 def write(name, value):
     (out / name).write_text(json.dumps(value, indent=2) + '\n')
@@ -138,7 +167,8 @@ if mode == 'cleanup':
 if out.exists(): raise SystemExit('Output exists; preserve it and use a new directory')
 out.mkdir(parents=True)
 receipt = {'kind':kind, 'status':'incomplete', 'functional_pass':None,
-           'screenshot_is_functional_proof':False, 'runtime_limit_seconds':240}
+           'screenshot_is_functional_proof':False, 'runtime_limit_seconds':240,
+           'architecture':simulator_arch,'module_set':module_set if kind=='python' else None}
 try:
     source = root/'tools/ios/run_simulator_app_probe.sh'
     inputs = [source]
@@ -156,17 +186,85 @@ try:
     app_root = name+'.app'
     allow = {app_root+'/'+name, app_root+'/Info.plist'}
     pinned = {}
+    app_hashes = None
     if kind == 'graphics':
         allow.update(app_root+'/'+x for x in ('ANGLE-LICENSE.txt','APACHE-2.0.txt','THIRD_PARTY_NOTICES.txt'))
         allow.update(app_root+'/Frameworks/'+n+'.framework/'+leaf
                      for n in ('libEGL','libGLESv2') for leaf in (n,'Info.plist'))
     else:
-        meta = json.loads((root/'source/ios/python_app_probe/UPSTREAM.json').read_text(encoding='utf-8-sig'))
-        for entry in meta['stdlib']:
+        current_meta = json.loads((root/'source/ios/python_app_probe/UPSTREAM.json').read_text(encoding='utf-8-sig'))
+        meta=current_meta
+        if python_evidence:
+            evidence=pathlib.Path(python_evidence).resolve(strict=True)
+            def evidence_file(name):
+                path=evidence/name
+                if path.is_symlink() or any(p.is_symlink() for p in path.parents) or not path.is_file():
+                    raise RuntimeError('Invalid Python evidence file: '+name)
+                return path
+            provenance=json.loads(evidence_file('PROVENANCE.json').read_text())
+            if provenance.get('app_tar_sha256')!=actual or provenance.get('architecture')!=simulator_arch:
+                raise RuntimeError('Python evidence is not bound to this app tar/architecture')
+            if not re.fullmatch(r'[0-9a-f]{40}',provenance.get('source_sha','')):
+                raise RuntimeError('Python app source SHA missing')
+            required_evidence={'UPSTREAM.json','probe_smoke.py','CPYTHON-LICENSE.txt','SOURCES.before.sha256',
+                               'SOURCES.after.sha256','BUILD_RECEIPT.txt','PYTHON_INPUT.json','ARTIFACTS.sha256'}
+            if set(provenance.get('files',{}))!=required_evidence:
+                raise RuntimeError('Incomplete Python evidence file binding')
+            for evidence_name,digest in provenance['files'].items():
+                if evidence_name not in {'UPSTREAM.json','probe_smoke.py','CPYTHON-LICENSE.txt','SOURCES.before.sha256',
+                                'SOURCES.after.sha256','BUILD_RECEIPT.txt','PYTHON_INPUT.json','ARTIFACTS.sha256'}:
+                    raise RuntimeError('Unexpected Python evidence member')
+                if hashlib.sha256(evidence_file(evidence_name).read_bytes()).hexdigest()!=digest:
+                    raise RuntimeError('Python evidence changed: '+evidence_name)
+            before=evidence_file('SOURCES.before.sha256').read_bytes()
+            if before!=evidence_file('SOURCES.after.sha256').read_bytes():
+                raise RuntimeError('Python app source changed during build')
+            def hashes(text):
+                result={}
+                for line in text.splitlines():
+                    digest,name=line.split(None,1)
+                    if name.startswith('./'): name=name[2:]
+                    if name in result or not re.fullmatch(r'[0-9a-f]{64}',digest):
+                        raise RuntimeError('Invalid/duplicate Python hash manifest')
+                    result[name]=digest
+                return result
+            source_hashes=hashes(before.decode())
+            for evidence_name in ('UPSTREAM.json','probe_smoke.py','CPYTHON-LICENSE.txt'):
+                if source_hashes.get('source/ios/python_app_probe/'+evidence_name)!=hashlib.sha256(evidence_file(evidence_name).read_bytes()).hexdigest():
+                    raise RuntimeError('App source manifest mismatch: '+evidence_name)
+            meta=json.loads(evidence_file('UPSTREAM.json').read_text())
+            if (meta.get('commit'),meta.get('tree')) != ('8d21aa21f2cbc6d50aab3f420bb23be1d081dac4','8133f47ade097d9fa33954a0211ea16b9088bfd3'):
+                raise RuntimeError('Unapproved CPython pin')
+            fields=dict(line.split('=',1) for line in evidence_file('BUILD_RECEIPT.txt').read_text().splitlines() if '=' in line)
+            if any(fields.get(k)!=v for k,v in {'status':'python_app_candidate_built','platform':'simulator',
+                                               'module_set':module_set,'architecture':simulator_arch}.items()):
+                raise RuntimeError('Python app build receipt mismatch')
+            inputs=json.loads(evidence_file('PYTHON_INPUT.json').read_text())
+            if inputs.get('commit')!=meta['commit'] or inputs.get('sdk')!='iphonesimulator' or inputs.get('module_set')!=module_set:
+                raise RuntimeError('Python library/app input mismatch')
+            if simulator_arch=='x86_64' and (inputs.get('architecture')!='x86_64' or inputs.get('triple')!='x86_64-apple-ios15.0-simulator' or not inputs.get('measured_abi')):
+                raise RuntimeError('Measured x86_64 app inputs required')
+            app_hashes=hashes(evidence_file('ARTIFACTS.sha256').read_text())
+            tar_name='OriginsPythonProbe-simulator-'+simulator_arch+'-unsigned.app.tar.gz'
+            if app_hashes.get(tar_name)!=actual: raise RuntimeError('App artifact manifest does not bind this tar')
+            pinned[app_root+'/Python/probe/probe_smoke.py']=hashlib.sha256(evidence_file('probe_smoke.py').read_bytes()).hexdigest()
+        elif module_set!='core' or simulator_arch!='arm64':
+            raise RuntimeError('Verified Python app evidence required for this mode')
+        stdlib=meta['stdlib']+(meta['game_boot_stdlib'] if module_set=='game_boot' else [])
+        expected_stdlib=current_meta['stdlib']+(current_meta['game_boot_stdlib'] if module_set=='game_boot' else [])
+        if stdlib!=expected_stdlib or len(stdlib)!=(38 if module_set=='game_boot' else 7):
+            raise RuntimeError('Python stdlib closure differs from the approved exact pins')
+        for entry in stdlib:
             rel = pathlib.PurePosixPath(entry['path']).relative_to('Lib')
             dest = app_root+'/Python/lib/python2.7/'+str(rel)
             allow.add(dest); pinned[dest] = entry['sha256']
         allow.update((app_root+'/CPYTHON-LICENSE.txt',app_root+'/Python/probe/probe_smoke.py'))
+        pinned[app_root+'/CPYTHON-LICENSE.txt']=meta['license']['sha256']
+        if app_hashes is not None:
+            for app_member in allow:
+                if app_member not in app_hashes: raise RuntimeError('App member absent from artifact manifest: '+app_member)
+                if app_member in pinned and pinned[app_member]!=app_hashes[app_member]: raise RuntimeError('Pinned app member mismatch: '+app_member)
+                pinned[app_member]=app_hashes[app_member]
     dirs = {app_root}
     for file in allow:
         dirs.update(str(p) for p in pathlib.PurePosixPath(file).parents if str(p) != '.')
@@ -208,7 +306,8 @@ try:
         if len(data)<32 or struct.unpack_from('<I',data)[0] != 0xfeedfacf:
             raise RuntimeError('Expected thin Mach-O64')
         _,cpu,_,filetype,ncmds,sizeofcmds,_,_ = struct.unpack_from('<8I',data)
-        if cpu != 0x100000c: raise RuntimeError('Expected ARM64')
+        expected_cpu=0x1000007 if simulator_arch=='x86_64' else 0x100000c
+        if cpu != expected_cpu: raise RuntimeError('App CPU differs from selected simulator architecture')
         p=32; builds=[]
         for _ in range(ncmds):
             cmd, length=struct.unpack_from('<2I',data,p)
@@ -261,6 +360,8 @@ try:
     types={x['identifier']:x for x in inv['devicetypes'] if x['name'].startswith('iPhone')}
     for runtime in inv['runtimes']:
         if not runtime.get('isAvailable') or '.iOS-' not in runtime['identifier'] or packed(runtime['version'])<min_encoded: continue
+        if simulator_arch=='x86_64' and packed(runtime['version'])!=packed('26.2'): continue
+        if simulator_arch=='x86_64' and runtime.get('supportedArchitectures') and 'x86_64' not in runtime['supportedArchitectures']: continue
         supported={x['identifier'] if isinstance(x,dict) else x for x in runtime.get('supportedDeviceTypes',[])}
         for identifier,device in types.items():
             compatible=identifier in supported if supported else (isinstance(device.get('minRuntimeVersion'),int) and isinstance(device.get('maxRuntimeVersion'),int) and device['minRuntimeVersion']<=packed(runtime['version'])<=device['maxRuntimeVersion'])

@@ -7,12 +7,13 @@ usage() {
 Usage: bash tools/ios/build_python_app_probe.sh device|simulator \
   --sdk iphoneos|iphonesimulator --python-source PATH --evidence-dir PATH \
   --library PATH --library-sha256 HEX --pyconfig PATH --pyconfig-sha256 HEX \
-  [--date YYYYMMDD] [--module-set core|base7|game_boot]
+  [--date YYYYMMDD] [--module-set core|base7|game_boot] [--simulator-arch arm64|x86_64]
 
 Supply the pinned CPython 2.7.18 upstream source and the matching target static
 library/generated pyconfig from the same verified R2 evidence artifact.
 Requires existing full Xcode and Python 3; never downloads dependencies.
-Builds ARM64/iOS15 app+archive, with an unsigned IPA only for device.
+Builds iOS15 app+archive; device is ARM64, simulator defaults to ARM64.
+An x86_64 simulator requires its own measured library/config evidence and Intel host.
 No interpreter execution, signing, upload, install or phone interaction.
 core (default) accepts the earlier core receipt without a module_set field.
 base7 requires matching verified library evidence and all seven native checks.
@@ -32,6 +33,8 @@ sdk= upstream= evidence= library= library_sha= pyconfig= pyconfig_sha=
 build_date=$(date -u '+%Y%m%d')
 module_set=core
 module_set_seen=no
+simulator_arch=arm64
+simulator_arch_seen=no
 while [ "$#" -gt 0 ]; do
     [ "$#" -ge 2 ] || die 'Missing option value.'
     case "$1" in
@@ -43,6 +46,9 @@ while [ "$#" -gt 0 ]; do
         --pyconfig) pyconfig=$2 ;;
         --pyconfig-sha256) pyconfig_sha=$2 ;;
         --date) build_date=$2 ;;
+        --simulator-arch)
+            [ "$simulator_arch_seen" = no ] || die 'Duplicate simulator architecture.'
+            simulator_arch=$2; simulator_arch_seen=yes ;;
         --module-set)
             [ "$module_set_seen" = no ] || die 'Duplicate module set.'
             module_set=$2; module_set_seen=yes ;;
@@ -51,6 +57,13 @@ while [ "$#" -gt 0 ]; do
     shift 2
 done
 case "$module_set" in core|base7|game_boot) ;; *) die 'Module set must be core, base7 or game_boot.' ;; esac
+case "$simulator_arch" in arm64|x86_64) ;; *) die 'Simulator architecture must be arm64 or x86_64.' ;; esac
+target_arch=arm64
+if [ "$simulator_arch" = x86_64 ]; then
+    [ "$platform" = simulator ] || die 'x86_64 is simulator-only.'
+    target_arch=x86_64
+    triple=x86_64-apple-ios15.0-simulator
+fi
 [ "$sdk" = "$expected_sdk" ] || die 'Explicit SDK must match platform.'
 [ -d "$upstream" ] && [ -d "$evidence" ] && [ -f "$library" ] && [ -f "$pyconfig" ] || die 'Missing explicit upstream/evidence/library/pyconfig input.'
 for digest in "$library_sha" "$pyconfig_sha"; do
@@ -59,6 +72,7 @@ for digest in "$library_sha" "$pyconfig_sha"; do
 done
 case "$build_date" in ????????) case "$build_date" in *[!0-9]*) die 'Date must be eight digits.' ;; esac ;; *) die 'Date must be eight digits.' ;; esac
 [ "$(uname -s)" = Darwin ] || die 'An actual app build requires macOS and Xcode; no build started.'
+[ "$target_arch" != x86_64 ] || [ "$(uname -m)" = x86_64 ] || die 'x86_64 simulator requires Intel host.'
 for tool in python3 xcrun xcodebuild xcode-select shasum ditto plutil codesign cmp find sort tee grep awk tar; do
     command -v "$tool" >/dev/null 2>&1 || die "Missing existing prerequisite: $tool"
 done
@@ -91,12 +105,12 @@ printf '# Recorded commands; review before replay.\n' > "$out/COMMANDS.sh"
 run() { printf '%q ' "$@" >> "$out/COMMANDS.sh"; printf '\n' >> "$out/COMMANDS.sh"; "$@" 2>&1 | tee -a "$out/build.log"; }
 {
     sw_vers; xcodebuild -version; "$clang" --version
-    printf 'platform=%s\nsdk=%s\nsdk_path=%s\nsdk_version=%s\ntarget=%s\n' "$platform" "$sdk" "$sdk_path" "$(xcrun --sdk "$sdk" --show-sdk-version)" "$triple"
+    printf 'platform=%s\nsdk=%s\nsdk_path=%s\nsdk_version=%s\ntarget=%s\narchitecture=%s\n' "$platform" "$sdk" "$sdk_path" "$(xcrun --sdk "$sdk" --show-sdk-version)" "$triple" "$target_arch"
 } > "$out/TOOLCHAIN.txt"
 
-run python3 - "$source_dir" "$upstream" "$evidence" "$library" "$library_sha" "$pyconfig" "$pyconfig_sha" "$sdk" "$out" "$module_set" <<'PY'
+run python3 - "$source_dir" "$upstream" "$evidence" "$library" "$library_sha" "$pyconfig" "$pyconfig_sha" "$sdk" "$out" "$module_set" "$target_arch" "$triple" <<'PY'
 import hashlib, json, pathlib, re, shutil, sys
-source, upstream, evidence, library, library_sha, pyconfig, pyconfig_sha, sdk, out, module_set = sys.argv[1:]
+source, upstream, evidence, library, library_sha, pyconfig, pyconfig_sha, sdk, out, module_set, target_arch, triple = sys.argv[1:]
 source, upstream, evidence, library, pyconfig, out = map(pathlib.Path, (source, upstream, evidence, library, pyconfig, out))
 def sha(path):
     h=hashlib.sha256()
@@ -116,6 +130,10 @@ metadata=json.loads((source/'UPSTREAM.json').read_text())
 receipt=json.loads((evidence/'RECEIPT.json').read_text())
 if receipt.get('module_set', 'core') != module_set:
     raise SystemExit('Python library module set differs from requested app mode')
+if receipt.get('target_arch', 'arm64') != target_arch:
+    raise SystemExit('Python library architecture differs from selected target')
+if sdk == 'iphonesimulator' and receipt.get('iphonesimulator_triple', triple) != triple:
+    raise SystemExit('Python simulator library triple mismatch')
 for key, wanted in {'cpython_commit':metadata['commit'], 'cpython_tree':metadata['tree'], 'upstream':'verified', 'inputs':'unchanged', sdk+'_configure_and_static_library':'static-library-verified-not-executed'}.items():
     if receipt.get(key) != wanted: raise SystemExit('Python library receipt mismatch: '+key)
 if checked(library,evidence) != (evidence/'libraries'/ (sdk+'-libpython2.7.a')).resolve(strict=True):
@@ -131,6 +149,82 @@ for line in (evidence/'ARTIFACTS.sha256').read_text().splitlines():
 for path, relative, wanted in ((library,'libraries/'+sdk+'-libpython2.7.a',library_sha),(pyconfig,sdk+'-pyconfig.h',pyconfig_sha)):
     if sha(path) != wanted.lower() or manifest.get(relative) != wanted.lower():
         raise SystemExit('Artifact SHA256/manifest mismatch: '+relative)
+measured_abi={}
+if target_arch == 'x86_64':
+    required={'target':'simulator','simulator_arch':'x86_64','target_arch':'x86_64',
+              'host_architecture':'x86_64','abi_simulator':'measured-not-executed',
+              'iphonesimulator_triple':triple,
+              'iphonesimulator_python_platform':'darwin-x86_64-iphonesimulator'}
+    if any(receipt.get(k)!=v for k,v in required.items()):
+        raise SystemExit('Explicit measured x86_64 simulator receipt required')
+    abi_verified={}
+    def measured_member(name):
+        path=checked(evidence/name,evidence)
+        if manifest.get(name)!=sha(path): raise SystemExit('Measured ABI evidence hash mismatch: '+name)
+        abi_verified[name]=sha(path)
+        return path
+    measured_member('RECEIPT.json')
+    measured_member('INPUTS.after.sha256')
+    target_meta=json.loads(measured_member('TARGET_PATCH_MANIFEST.json').read_text())
+    if target_meta.get('commit')!=metadata['commit'] or target_meta.get('tree')!=metadata['tree']:
+        raise SystemExit('ABI metadata upstream pin mismatch')
+    selected=target_meta.get('simulator_targets',{}).get('x86_64',{})
+    if selected != {'target_arch':'x86_64','triple':triple,'configure_host':'x86_64-apple-darwin',
+                    'python_platform':'darwin-x86_64-iphonesimulator'}:
+        raise SystemExit('Explicit x86_64 simulator target metadata required')
+    input_rows={}
+    for line in measured_member('INPUTS.before.sha256').read_text().splitlines():
+        digest,name=line.split(None,1)
+        if name in input_rows: raise SystemExit('Duplicate library source hash row')
+        input_rows[name]=digest
+    if input_rows.get('source/ios/python_probe/abi_probe.c')!='90c4c477153a3f893a11dd21d17e7fa3fcea2695856bad2391b0b076fd04396e':
+        raise SystemExit('ABI measurement source differs from the reviewed probe')
+    ir=measured_member('abi/simulator.ll').read_text()
+    if not re.search(r'^target triple = "x86_64-apple-ios15\.0(?:\.0)?-simulator"$',ir,re.M):
+        raise SystemExit('Measured ABI IR targets another architecture/platform')
+    predefined=measured_member('abi/simulator-predefined.txt').read_text()
+    if not re.search(r'^#define __x86_64__ 1$',predefined,re.M) or re.search(r'^#define __(?:arm64|aarch64)__',predefined,re.M):
+        raise SystemExit('Measured SDK CPU macros are not x86_64')
+    config_text=pyconfig.read_text()
+    for metric,macro in {'pointer':'VOID_P','long':'LONG','long_double':'LONG_DOUBLE',
+                         'size_t':'SIZE_T','fpos_t':'FPOS_T','off_t':'OFF_T',
+                         'wchar_t':'WCHAR_T','pthread_t':'PTHREAD_T'}.items():
+        values=re.findall(r'^@abi_sizeof_'+metric+r' = .*?constant i64 ([0-9]+),',ir,re.M)
+        configs=re.findall(r'^#define SIZEOF_'+macro+r' ([0-9]+)$',config_text,re.M)
+        if len(values)!=1 or configs!=values:
+            raise SystemExit('Measured ABI/pyconfig mismatch: '+metric)
+        measured_abi[metric]=int(values[0])
+    fields=set('pointer long long_double size_t fpos_t off_t wchar_t pthread_t va_list'.split())
+    sizes={}; alignments={}
+    for kind,dest in (('sizeof',sizes),('alignof',alignments)):
+        rows=re.findall(r'^@abi_'+kind+r'_([a-z_]+) = .*?constant i64 ([0-9]+),',ir,re.M)
+        if len(rows)!=9 or {name for name,value in rows}!=fields or any(int(v)<=0 for n,v in rows):
+            raise SystemExit('Incomplete measured ABI values')
+        dest.update({name:int(value) for name,value in rows})
+    if not re.search(r'^@abi_char_bit = .*?constant i64 8,',ir,re.M):
+        raise SystemExit('ABI target is not octet based')
+    proof=json.loads(measured_member('abi/simulator-VERIFIED.json').read_text())
+    for key,wanted in {'schema_version':1,'status':'verified','target_arch':'x86_64',
+                       'target_triple':triple,'python_platform':'darwin-x86_64-iphonesimulator',
+                       'cross_compiling':True,'runtime_verified':False,
+                       'measured_sizes':sizes,'measured_alignments':alignments}.items():
+        if proof.get(key)!=wanted: raise SystemExit('Measured ABI proof mismatch: '+key)
+    if proof.get('llvm_target_triple') not in ('x86_64-apple-ios15.0-simulator','x86_64-apple-ios15.0.0-simulator'):
+        raise SystemExit('ABI proof LLVM triple mismatch')
+    expected_config={'SIZEOF_'+macro:measured_abi[metric] for metric,macro in {
+        'pointer':'VOID_P','long':'LONG','long_double':'LONG_DOUBLE','size_t':'SIZE_T',
+        'fpos_t':'FPOS_T','off_t':'OFF_T','wchar_t':'WCHAR_T','pthread_t':'PTHREAD_T'}.items()}
+    if proof.get('pyconfig_sizes')!=expected_config: raise SystemExit('ABI proof pyconfig size mismatch')
+    proof_hashes=proof.get('input_sha256',{})
+    for key,path in {'abi_ir':measured_member('abi/simulator.ll'),
+                     'predefined':measured_member('abi/simulator-predefined.txt'),
+                     'pyconfig':pyconfig,'configure_stdout':measured_member('logs/iphonesimulator-configure.log')}.items():
+        if proof_hashes.get(key)!=sha(path): raise SystemExit('ABI proof input hash mismatch: '+key)
+    if proof_hashes.get('abi_source')!=input_rows['source/ios/python_probe/abi_probe.c'] or not re.fullmatch(r'[0-9a-f]{64}',proof_hashes.get('makefile','')):
+        raise SystemExit('ABI source/Makefile proof missing')
+    measured_abi=sizes
+    (out/'PYTHON_ABI_INPUTS.json').write_text(json.dumps({'evidence':str(evidence.resolve()),'verified':abi_verified,
+        'target_arch':target_arch,'proof':proof},indent=2)+'\n')
 if module_set in ('base7','game_boot'):
     family=module_set
     prefix='GAME_BOOT' if family=='game_boot' else 'BASE7'
@@ -223,7 +317,7 @@ if module_set in ('base7','game_boot'):
     (out/('PYTHON_'+prefix+'_INPUTS.json')).write_text(json.dumps({'evidence':str(evidence.resolve()),
         'verified':verified,'native_sources':pinned,'module_set':family},indent=2)+'\n')
 config_text=pyconfig.read_text()
-if not re.search(r'^#define SIZEOF_VOID_P 8$',config_text,re.M): raise SystemExit('pyconfig does not describe ARM64 pointer size')
+if not re.search(r'^#define SIZEOF_VOID_P 8$',config_text,re.M): raise SystemExit('pyconfig does not describe the selected 64-bit target')
 include=out/'include'; include.mkdir()
 app=out/'OriginsPythonProbe.app'; app.mkdir()
 home=app/'Python'; lib=home/'lib/python2.7'; (lib/'lib-dynload').mkdir(parents=True)
@@ -247,12 +341,12 @@ shutil.copyfile(source/'probe_smoke.py',home/'probe/probe_smoke.py')
 for name in ('RECEIPT.json','ARTIFACTS.sha256','INPUTS.before.sha256','INPUTS.after.sha256'):
     shutil.copyfile(evidence/name,out/('PYTHON_'+name))
 if (evidence/'INPUTS.before.sha256').read_bytes() != (evidence/'INPUTS.after.sha256').read_bytes(): raise SystemExit('Python build inputs changed')
-(out/'PYTHON_INPUT.json').write_text(json.dumps({'commit':metadata['commit'],'sdk':sdk,'module_set':module_set,'library':str(library),'library_sha256':library_sha.lower(),'pyconfig':str(pyconfig),'pyconfig_sha256':pyconfig_sha.lower()},indent=2)+'\n')
+(out/'PYTHON_INPUT.json').write_text(json.dumps({'commit':metadata['commit'],'sdk':sdk,'module_set':module_set,'architecture':target_arch,'triple':triple,'measured_abi':measured_abi,'library':str(library),'library_sha256':library_sha.lower(),'pyconfig':str(pyconfig),'pyconfig_sha256':pyconfig_sha.lower()},indent=2)+'\n')
 print('Pinned headers/minimal Lib and matching library/pyconfig provenance: PASS')
 PY
 
 run xcrun lipo -archs "$out/libpython2.7.a"
-[ "$(xcrun lipo -archs "$out/libpython2.7.a")" = arm64 ] || die 'Python archive is not ARM64-only.'
+[ "$(xcrun lipo -archs "$out/libpython2.7.a")" = "$target_arch" ] || die 'Python archive CPU differs from selected architecture.'
 xcrun ar -t "$out/libpython2.7.a" > "$out/ARCHIVE_MEMBERS.txt"
 xcrun otool -l "$out/libpython2.7.a" > "$out/ARCHIVE_LOAD_COMMANDS.txt"
 run python3 - "$out" "$macho_platform" <<'PY'
@@ -303,7 +397,7 @@ run ditto "$source_dir/Info.plist" "$app/Info.plist"
 run python3 -c 'import pathlib,plistlib,sys; p=pathlib.Path(sys.argv[1]); d=plistlib.loads(p.read_bytes()); sdk=sys.argv[2]; d.update(CFBundleSupportedPlatforms=["iPhoneOS" if sdk=="iphoneos" else "iPhoneSimulator"],DTPlatformName=sdk,DTSDKName=sdk+sys.argv[3]); p.write_bytes(plistlib.dumps(d,sort_keys=False))' "$app/Info.plist" "$sdk" "$(xcrun --sdk "$sdk" --show-sdk-version)"
 run plutil -lint "$app/Info.plist"
 [ "$(plutil -extract CFBundleIdentifier raw -o - "$app/Info.plist")" = eu.sorin2.origins.pythonprobe ] || die 'Bundle ID mismatch.'
-[ "$(xcrun lipo -archs "$app/OriginsPythonProbe")" = arm64 ] || die 'App is not ARM64-only.'
+[ "$(xcrun lipo -archs "$app/OriginsPythonProbe")" = "$target_arch" ] || die 'App CPU differs from selected architecture.'
 run xcrun vtool -show-build "$app/OriginsPythonProbe"
 [ "$(xcrun vtool -show-build "$app/OriginsPythonProbe" | awk '$1 == "platform" {print $2}')" = "$macho_name" ] || die 'Wrong app Mach-O platform.'
 xcrun otool -L "$app/OriginsPythonProbe" > "$out/APP_DEPENDENCIES.txt"
@@ -318,7 +412,7 @@ fi
 [ ! -e "$app/_CodeSignature" ] && [ ! -e "$app/embedded.mobileprovision" ] || die 'Unexpected signing material.'
 mkdir "$out/artifacts"
 run ditto "$app" "$out/artifacts/OriginsPythonProbe.app"
-run tar -czf "$out/artifacts/OriginsPythonProbe-${platform}-arm64-unsigned.app.tar.gz" -C "$out/artifacts" OriginsPythonProbe.app
+run tar -czf "$out/artifacts/OriginsPythonProbe-${platform}-${target_arch}-unsigned.app.tar.gz" -C "$out/artifacts" OriginsPythonProbe.app
 if [ "$platform" = device ]; then
     mkdir -p "$out/package/Payload"
     run ditto "$app" "$out/package/Payload/OriginsPythonProbe.app"
@@ -343,16 +437,16 @@ for e in m['headers']+stdlib+[m['license']]:
     lines.append(digest+'  '+e['path'])
 (out/'PYTHON_SOURCE.after.sha256').write_text('\n'.join(lines)+'\n')
 if sha(library)!=library_sha.lower() or sha(config)!=config_sha.lower(): raise SystemExit('Library/config changed during app build')
-for filename in ('PYTHON_BASE7_INPUTS.json','PYTHON_GAME_BOOT_INPUTS.json'):
+for filename in ('PYTHON_BASE7_INPUTS.json','PYTHON_GAME_BOOT_INPUTS.json','PYTHON_ABI_INPUTS.json'):
     if (out/filename).exists():
         native=json.loads((out/filename).read_text())
         for name,digest in native['verified'].items():
             if sha(pathlib.Path(native['evidence'])/name)!=digest: raise SystemExit('Native evidence changed during app build')
-        for name,digest in native['native_sources'].items():
+        for name,digest in native.get('native_sources',{}).items():
             if sha(upstream/name)!=digest: raise SystemExit('Native source changed during app build')
 PY
 cmp "$out/PYTHON_SOURCE.before.sha256" "$out/PYTHON_SOURCE.after.sha256"
 (cd "$out/artifacts" && find . -type f -print | sort | while IFS= read -r f; do shasum -a 256 "$f"; done) > "$out/ARTIFACTS.sha256"
-printf 'status=python_app_candidate_built\nplatform=%s\nmodule_set=%s\narchitecture=arm64\nminimum_ios=15.0\nNOT VERIFIED: interpreter execution, imports, Unicode, C++ bridge, finalization, full stdlib/native modules or phone E2E.\n' "$platform" "$module_set" > "$out/BUILD_RECEIPT.txt"
+printf 'status=python_app_candidate_built\nplatform=%s\nmodule_set=%s\narchitecture=%s\ntriple=%s\nminimum_ios=15.0\nNOT VERIFIED: interpreter execution, imports, Unicode, C++ bridge, finalization, full stdlib/native modules or phone E2E.\n' "$platform" "$module_set" "$target_arch" "$triple" > "$out/BUILD_RECEIPT.txt"
 completed=yes
 printf 'Python app build candidate only: %s\n' "$out/artifacts"

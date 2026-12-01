@@ -1,5 +1,18 @@
 # Saját iOS Python 2.7 beágyazási próba
 
+## Aktuális állapot – 2026-12-01
+
+Az ARM64 iPhone- és szimulátorapp fordítása és külön artifactellenőrzése sikeres. A core/base7 csomag 7 eredeti Lib-fájlt, a game_boot 34 beépített modult és 38 eredeti Lib-fájlt használ. A game_boot a JSON, regex, copy/weakref, string és traceback útját is vizsgálja; ezek a használt indulási/belépési forrásból következnek. A Linux hostpróbák sikeresek, iOS-runtime még nincs igazolva.
+
+Az app egyszer indítja az interpretert, saját C++ modullal és Unicode-ellenőrzéssel dolgozik, majd `Py_Finalize`-t hív. Bundle ID: `eu.sorin2.origins.pythonprobe`; minimum iOS15. A core/base7/game_boot mód ugyanazt a próbaappot frissíti, nem három külön alkalmazást telepít. Játékforrást és játékadatot nem tartalmaz.
+
+Az új opcionális `--simulator-arch x86_64` út saját x86_64 libraryt, pyconfigot és hiteles mért ABI-evidenciát követel; az alap ARM64 és a készülékes ARM64 út megmarad. Az Intel Apple-build/runtime ellenőrzése külön, még nyitott kapu. A script nem telepít vagy futtat appot.
+
+A szimulátoros futtató külön ellenőrzi a forrás-runhoz és tar-hashhez kötött app-evidenciát, az architektúrát és a pontos Lib-allowlistet. Egy indítás és tulajdonoshoz kötött takarítás után is külön kell értékelni a tényleges appképet/eredményt. Egy build vagy screenshot-létrehozás nem interpreter-PASS.
+
+Az alábbi rész az eredeti minimális próba történeti terve. Aktuális futásazonosító, hash és készülékes állapot: `docs/STATE.md` és az adott run nyugtája.
+
+## Eredeti minimális próba (történeti)
 Bundle ID: `eu.sorin2.origins.pythonprobe`; minimum iOS 15.0; ARM64.
 Egyszer, a főszálon inicializálja a CPython 2.7.18 interpretert, importálja a
 `sys`, `codecs`, `encodings` és saját `origins_probe` modulokat, majd Unicode

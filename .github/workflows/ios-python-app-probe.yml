@@ -20,6 +20,12 @@ on:
           - core
           - base7
           - game_boot
+      simulator_arch:
+        description: Simulator CPU (device always ARM64)
+        required: true
+        default: arm64
+        type: choice
+        options: [arm64, x86_64]
       library_run:
         description: Numeric run ID in this repository containing the verified Python library
         required: true
@@ -50,6 +56,7 @@ jobs:
     env:
       TARGET: ${{ inputs.target || 'device' }}
       MODULE_SET: ${{ inputs.module_set || 'core' }}
+      SIMULATOR_ARCH: ${{ inputs.simulator_arch || 'arm64' }}
       LIBRARY_RUN: ${{ inputs.library_run }}
       LIBRARY_ATTEMPT: ${{ inputs.library_attempt }}
       LIBRARY_SHA256: ${{ inputs.library_sha256 }}
@@ -78,6 +85,8 @@ jobs:
           mkdir -p "$CI_EVIDENCE"
           die() { printf 'INPUT ERROR: %s\n' "$1" >&2; exit 1; }
           case "$TARGET" in device|simulator) ;; *) die 'Invalid target.' ;; esac
+          case "$SIMULATOR_ARCH" in arm64|x86_64) ;; *) die 'Invalid simulator architecture.' ;; esac
+          if [ "$SIMULATOR_ARCH" = x86_64 ]; then [ "$TARGET" = simulator ] || die 'x86_64 is simulator-only.'; fi
           case "$MODULE_SET" in core|base7|game_boot) ;; *) die 'Invalid module set.' ;; esac
           [[ "$LIBRARY_RUN" =~ ^[1-9][0-9]*$ ]] || die 'Run ID must be a positive decimal integer.'
           [[ "$LIBRARY_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || die 'Attempt must be a positive decimal integer.'
@@ -89,6 +98,7 @@ jobs:
           printf 'build_date=%s\n' "$(date -u '+%Y%m%d')" >> "$GITHUB_OUTPUT"
           printf 'repository=%s\ntarget=%s\nmodule_set=%s\nlibrary_run=%s\nlibrary_attempt=%s\nlibrary_artifact=%s\nlibrary_sha256=%s\npyconfig_sha256=%s\n' \
             "$REPOSITORY" "$TARGET" "$MODULE_SET" "$LIBRARY_RUN" "$LIBRARY_ATTEMPT" "$artifact" "$LIBRARY_SHA256" "$PYCONFIG_SHA256" > "$CI_EVIDENCE/REQUEST.txt"
+          printf 'simulator_arch=%s\n' "$SIMULATOR_ARCH" >> "$CI_EVIDENCE/REQUEST.txt"
 
       - name: Inspect selected host toolchain and own source
         id: preflight
@@ -192,6 +202,16 @@ jobs:
           if sha(library)!=os.environ['LIBRARY_SHA256'].lower() or sha(config)!=os.environ['PYCONFIG_SHA256'].lower():
               raise SystemExit('Independent library/config hash mismatch')
           receipt=json.loads(files['RECEIPT.json'].read_text())
+          arch=os.environ['SIMULATOR_ARCH'] if sdk=='iphonesimulator' else 'arm64'
+          if receipt.get('target_arch','arm64')!=arch:
+              raise SystemExit('Library target architecture mismatch')
+          if arch=='x86_64':
+              expected_arch={'target':'simulator','simulator_arch':arch,'target_arch':arch,
+                             'host_architecture':'x86_64','abi_simulator':'measured-not-executed',
+                             'iphonesimulator_triple':'x86_64-apple-ios15.0-simulator',
+                             'iphonesimulator_python_platform':'darwin-x86_64-iphonesimulator'}
+              if any(receipt.get(k)!=v for k,v in expected_arch.items()):
+                  raise SystemExit('Explicit measured x86_64 simulator receipt required')
           if receipt.get('module_set','core') != os.environ['MODULE_SET']:
               raise SystemExit('Library receipt module set differs from requested app mode')
           if os.environ['MODULE_SET'] in ('base7','game_boot'):
@@ -208,7 +228,7 @@ jobs:
           if files['INPUTS.before.sha256'].read_bytes()!=files['INPUTS.after.sha256'].read_bytes():
               raise SystemExit('Source build inputs changed')
           selected={'library':str(library),'pyconfig':str(config),'evidence':str(root),
-                    'sdk':sdk,'module_set':os.environ['MODULE_SET'],
+                    'sdk':sdk,'module_set':os.environ['MODULE_SET'],'architecture':arch,
                     'library_sha256':sha(library),'pyconfig_sha256':sha(config)}
           (pathlib.Path(os.environ['CI_EVIDENCE'])/'SELECTED_INPUTS.json').write_text(json.dumps(selected,indent=2)+'\n')
           with open(os.environ['GITHUB_OUTPUT'],'a') as output:
@@ -251,7 +271,7 @@ jobs:
             --python-source "$PWD/$CI_SOURCE" --evidence-dir "$SELECTED_EVIDENCE" \
             --library "$SELECTED_LIBRARY" --library-sha256 "$LIBRARY_SHA256" \
             --pyconfig "$SELECTED_CONFIG" --pyconfig-sha256 "$PYCONFIG_SHA256" \
-            --date "$BUILD_DATE" --module-set "$MODULE_SET" 2>&1 | tee "$CI_EVIDENCE/build-entry.log"
+            --date "$BUILD_DATE" --module-set "$MODULE_SET" --simulator-arch "$SIMULATOR_ARCH" 2>&1 | tee "$CI_EVIDENCE/build-entry.log"
 
       - name: Verify pinned source stayed clean even if the build failed
         id: upstream_after
