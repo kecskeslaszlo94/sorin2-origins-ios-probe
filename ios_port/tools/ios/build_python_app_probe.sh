@@ -7,7 +7,7 @@ usage() {
 Usage: bash tools/ios/build_python_app_probe.sh device|simulator \
   --sdk iphoneos|iphonesimulator --python-source PATH --evidence-dir PATH \
   --library PATH --library-sha256 HEX --pyconfig PATH --pyconfig-sha256 HEX \
-  [--date YYYYMMDD] [--module-set core|base7]
+  [--date YYYYMMDD] [--module-set core|base7|game_boot]
 
 Supply the pinned CPython 2.7.18 upstream source and the matching target static
 library/generated pyconfig from the same verified R2 evidence artifact.
@@ -16,6 +16,7 @@ Builds ARM64/iOS15 app+archive, with an unsigned IPA only for device.
 No interpreter execution, signing, upload, install or phone interaction.
 core (default) accepts the earlier core receipt without a module_set field.
 base7 requires matching verified library evidence and all seven native checks.
+game_boot requires the verified 34-module library and pinned wrapper closure.
 HELP
 }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -49,7 +50,7 @@ while [ "$#" -gt 0 ]; do
     esac
     shift 2
 done
-case "$module_set" in core|base7) ;; *) die 'Module set must be core or base7.' ;; esac
+case "$module_set" in core|base7|game_boot) ;; *) die 'Module set must be core, base7 or game_boot.' ;; esac
 [ "$sdk" = "$expected_sdk" ] || die 'Explicit SDK must match platform.'
 [ -d "$upstream" ] && [ -d "$evidence" ] && [ -f "$library" ] && [ -f "$pyconfig" ] || die 'Missing explicit upstream/evidence/library/pyconfig input.'
 for digest in "$library_sha" "$pyconfig_sha"; do
@@ -130,14 +131,17 @@ for line in (evidence/'ARTIFACTS.sha256').read_text().splitlines():
 for path, relative, wanted in ((library,'libraries/'+sdk+'-libpython2.7.a',library_sha),(pyconfig,sdk+'-pyconfig.h',pyconfig_sha)):
     if sha(path) != wanted.lower() or manifest.get(relative) != wanted.lower():
         raise SystemExit('Artifact SHA256/manifest mismatch: '+relative)
-if module_set == 'base7':
-    for key, wanted in {'base7_sources':'verified', 'base7_'+sdk:'base7-static-verified-not-executed'}.items():
-        if receipt.get(key) != wanted: raise SystemExit('Base7 receipt mismatch: '+key)
+if module_set in ('base7','game_boot'):
+    family=module_set
+    prefix='GAME_BOOT' if family=='game_boot' else 'BASE7'
+    module_count=34 if family=='game_boot' else 27
+    for key, wanted in {family+'_sources':'verified', family+'_'+sdk:family+'-static-verified-not-executed'}.items():
+        if receipt.get(key) != wanted: raise SystemExit('Native module receipt mismatch: '+key)
     verified={}
     def member(name):
         path=checked(evidence/name,evidence)
         digest=sha(path)
-        if manifest.get(name) != digest: raise SystemExit('Base7 evidence hash mismatch: '+name)
+        if manifest.get(name) != digest: raise SystemExit('Native module evidence hash mismatch: '+name)
         verified[name]=digest
         return path
     def hashes(path):
@@ -163,53 +167,69 @@ if module_set == 'base7':
         'a4c350104c8680adc5c8ce53a7dfe03a02adf145a6ccb0ed450976533231abfc',
         'dcca38fb95c25941f3b0c85d3b66aba80ad6dc5c7d4b4cf62d9335bda790b2f3',
         '71d4ea1d5a71e2480efe5c932a8f55b6edd06fb60c72ed8fad87f815140ce8b0')))
-    if pinned != expected_native: raise SystemExit('Pinned base7 native source hash mismatch')
+    if family=='game_boot':
+        extra=metadata['game_boot_native']
+        expected_paths=set(('Modules/timemodule.c Modules/_randommodule.c Modules/md5module.c Modules/md5.c Modules/md5.h '
+                            'Modules/shamodule.c Modules/sha256module.c Modules/sha512module.c Modules/_io/_iomodule.c '
+                            'Modules/_io/bufferedio.c Modules/_io/bytesio.c Modules/_io/fileio.c Modules/_io/iobase.c '
+                            'Modules/_io/stringio.c Modules/_io/textio.c Modules/_io/_iomodule.h').split())
+        if len(extra)!=16 or set(entry['path'] for entry in extra)!=expected_paths:
+            raise SystemExit('Incomplete game_boot native source pins')
+        expected_native.update({entry['path']:entry['sha256'] for entry in extra})
+        pinned.update({entry['path']:sha(checked(upstream/entry['path'],upstream)) for entry in extra})
+    if pinned != expected_native: raise SystemExit('Pinned native source hash mismatch')
     for phase in ('expected','before','after'):
-        if hashes(member('BASE7_SOURCES.'+phase+'.sha256')) != pinned:
-            raise SystemExit('Base7 pinned native source provenance mismatch: '+phase)
-    definitions=hashes(member('BASE7_DEFINITIONS.before.sha256'))
-    if definitions != hashes(member('BASE7_DEFINITIONS.after.sha256')):
-        raise SystemExit('Base7 definition drift')
-    if set(definitions) != {'base7/Setup.local','base7/zlib-probe.c','base7/check-base7.py'}:
+        if hashes(member(prefix+'_SOURCES.'+phase+'.sha256')) != pinned:
+            raise SystemExit('Native module pinned native source provenance mismatch: '+phase)
+    definitions=hashes(member(prefix+'_DEFINITIONS.before.sha256'))
+    if definitions != hashes(member(prefix+'_DEFINITIONS.after.sha256')):
+        raise SystemExit('Native module definition drift')
+    required_definitions={family+'/Setup.local',family+'/zlib-probe.c',family+'/check-'+family+'.py'}
+    if family=='game_boot': required_definitions.add(family+'/sdk-api-probe.c')
+    if set(definitions) != required_definitions:
         raise SystemExit('Unexpected base7 definitions')
     for name,digest in definitions.items():
-        if sha(member(name)) != digest: raise SystemExit('Base7 definition hash mismatch')
-    setup_sha=definitions['base7/Setup.local']
-    if receipt.get('base7_setup_sha256') != setup_sha:
-        raise SystemExit('Base7 setup receipt mismatch')
-    if sha(member('base7/'+sdk+'-Setup.local')) != setup_sha:
-        raise SystemExit('Base7 target setup differs from template')
+        if sha(member(name)) != digest: raise SystemExit('Native module definition hash mismatch')
+    setup_sha=definitions[family+'/Setup.local']
+    if receipt.get(family+'_setup_sha256') != setup_sha:
+        raise SystemExit('Native module setup receipt mismatch')
+    if sha(member(family+'/'+sdk+'-Setup.local')) != setup_sha:
+        raise SystemExit('Native module target setup differs from template')
     for phase in ('before','configured','after','final'):
-        if hashes(member('base7/'+sdk+'-Setup.'+phase+'.sha256')) != {'Modules/Setup.local':setup_sha}:
-            raise SystemExit('Base7 target setup drift: '+phase)
-    config=member('base7/'+sdk+'-config.c')
+        if hashes(member(family+'/'+sdk+'-Setup.'+phase+'.sha256')) != {'Modules/Setup.local':setup_sha}:
+            raise SystemExit('Native module target setup drift: '+phase)
+    config=member(family+'/'+sdk+'-config.c')
     for phase in ('before','after'):
-        if hashes(member('base7/'+sdk+'-config.'+phase+'.sha256')) != {'Modules/config.c':sha(config)}:
-            raise SystemExit('Base7 generated config drift')
+        if hashes(member(family+'/'+sdk+'-config.'+phase+'.sha256')) != {'Modules/config.c':sha(config)}:
+            raise SystemExit('Native module generated config drift')
     baseline=set('thread signal posix errno pwd _sre _codecs _weakref zipimport _symtable xxsubtype marshal imp _ast __main__ __builtin__ sys exceptions gc _warnings'.split())
     additions={'math':'initmath','_struct':'init_struct','binascii':'initbinascii',
                '_collections':'init_collections','itertools':'inititertools',
                '_functools':'init_functools','zlib':'initzlib'}
+    if family=='game_boot':
+        additions.update({'time':'inittime','_random':'init_random','_md5':'init_md5',
+                          '_sha':'init_sha','_sha256':'init_sha256','_sha512':'init_sha512','_io':'init_io'})
     rows=re.findall(r'\{\s*"([^"]+)"\s*,\s*([A-Za-z_][A-Za-z0-9_]*|0)\s*\}',config.read_text())
-    if len(rows)!=27 or set(name for name,fn in rows)!=baseline.union(additions):
-        raise SystemExit('Base7 config must contain exactly baseline20 plus seven')
+    if len(rows)!=module_count or set(name for name,fn in rows)!=baseline.union(additions):
+        raise SystemExit('Unexpected native module name set for requested mode')
     if any(dict(rows).get(name)!=fn for name,fn in additions.items()):
-        raise SystemExit('Base7 config init mapping mismatch')
-    registry=json.loads(member('base7/'+sdk+'-MODULES.json').read_text())
-    if (registry.get('module_set')!='base7' or registry.get('module_count')!=27 or
-            len(registry.get('modules',[]))!=27 or set(registry['modules'])!=baseline.union(additions) or
+        raise SystemExit('Native module config init mapping mismatch')
+    registry=json.loads(member(family+'/'+sdk+'-MODULES.json').read_text())
+    if (registry.get('module_set')!=family or registry.get('module_count')!=module_count or
+            len(registry.get('modules',[]))!=module_count or set(registry['modules'])!=baseline.union(additions) or
             registry.get('required_defined_init_symbols')!=sorted('_'+fn for fn in additions.values()) or
             registry.get('runtime_verified') is not False):
-        raise SystemExit('Base7 registry evidence mismatch')
-    (out/'PYTHON_BASE7_INPUTS.json').write_text(json.dumps({'evidence':str(evidence.resolve()),
-        'verified':verified,'native_sources':pinned,'module_set':'base7'},indent=2)+'\n')
+        raise SystemExit('Native module registry evidence mismatch')
+    (out/('PYTHON_'+prefix+'_INPUTS.json')).write_text(json.dumps({'evidence':str(evidence.resolve()),
+        'verified':verified,'native_sources':pinned,'module_set':family},indent=2)+'\n')
 config_text=pyconfig.read_text()
 if not re.search(r'^#define SIZEOF_VOID_P 8$',config_text,re.M): raise SystemExit('pyconfig does not describe ARM64 pointer size')
 include=out/'include'; include.mkdir()
 app=out/'OriginsPythonProbe.app'; app.mkdir()
 home=app/'Python'; lib=home/'lib/python2.7'; (lib/'lib-dynload').mkdir(parents=True)
+stdlib=metadata['stdlib']+(metadata['game_boot_stdlib'] if module_set=='game_boot' else [])
 source_hashes=[]
-for entry in metadata['headers']+metadata['stdlib']+[metadata['license']]:
+for entry in metadata['headers']+stdlib+[metadata['license']]:
     path=upstream/entry['path']; checked(path,upstream)
     if sha(path) != entry['sha256']: raise SystemExit('Pinned source hash mismatch: '+entry['path'])
     source_hashes.append(entry['sha256']+'  '+entry['path'])
@@ -251,13 +271,22 @@ xcrun nm -gU "$out/libpython2.7.a" > "$out/ARCHIVE_SYMBOLS.txt"
 for symbol in _Py_InitializeEx _Py_Finalize _PyImport_AppendInittab _init_codecs; do
     grep -Eq "[[:space:]]${symbol}$" "$out/ARCHIVE_SYMBOLS.txt" || die "Required real built-in/API symbol missing: $symbol"
 done
-compile_mode=(-DORIGINS_PYTHON_BASE7=0)
+compile_mode=(-DORIGINS_PYTHON_BASE7=0 -DORIGINS_PYTHON_GAME_BOOT=0)
 module_libraries=()
-if [ "$module_set" = base7 ]; then
+if [ "$module_set" != core ]; then
     for symbol in _initmath _init_struct _initbinascii _init_collections _inititertools _init_functools _initzlib; do
         grep -Eq "^[[:space:]]*[0-9a-fA-F]+[[:space:]]+T[[:space:]]+${symbol}$" "$out/ARCHIVE_SYMBOLS.txt" || die "Base7 defined init symbol missing: $symbol"
     done
-    compile_mode=(-DORIGINS_PYTHON_BASE7=1)
+    compile_mode=(-DORIGINS_PYTHON_BASE7=1 -DORIGINS_PYTHON_GAME_BOOT=0)
+    if [ "$module_set" = game_boot ]; then
+        compile_mode=(-DORIGINS_PYTHON_BASE7=1 -DORIGINS_PYTHON_GAME_BOOT=1)
+        for symbol in _inittime _init_random _init_md5 _init_sha _init_sha256 _init_sha512 _init_io; do
+            grep -Eq "^[[:space:]]*[0-9a-fA-F]+[[:space:]]+T[[:space:]]+${symbol}$" "$out/ARCHIVE_SYMBOLS.txt" || die "Game_boot init symbol missing: $symbol"
+        done
+        for object in timemodule.o _randommodule.o md5module.o md5.o shamodule.o sha256module.o sha512module.o _iomodule.o bufferedio.o bytesio.o fileio.o iobase.o stringio.o textio.o; do
+            [ "$(grep -Fxc "$object" "$out/ARCHIVE_MEMBERS.txt")" -eq 1 ] || die "Game_boot object missing or duplicate: $object"
+        done
+    fi
     module_libraries=(-lz)
 fi
 app="$out/OriginsPythonProbe.app"
@@ -278,7 +307,7 @@ run plutil -lint "$app/Info.plist"
 run xcrun vtool -show-build "$app/OriginsPythonProbe"
 [ "$(xcrun vtool -show-build "$app/OriginsPythonProbe" | awk '$1 == "platform" {print $2}')" = "$macho_name" ] || die 'Wrong app Mach-O platform.'
 xcrun otool -L "$app/OriginsPythonProbe" > "$out/APP_DEPENDENCIES.txt"
-if [ "$module_set" = base7 ]; then
+if [ "$module_set" != core ]; then
     grep -Eq '/usr/lib/libz(\.[0-9]+)*\.dylib' "$out/APP_DEPENDENCIES.txt" || die 'Base7 app must link selected SDK libz.'
 fi
 if codesign -d --verbose=4 "$app/OriginsPythonProbe" > "$out/APP_CODESIGN.txt" 2>&1; then
@@ -297,9 +326,9 @@ if [ "$platform" = device ]; then
 fi
 hash_inputs > "$out/SOURCES.after.sha256"
 cmp "$out/SOURCES.before.sha256" "$out/SOURCES.after.sha256" || die 'Own source changed during build.'
-run python3 - "$source_dir" "$upstream" "$library" "$library_sha" "$pyconfig" "$pyconfig_sha" "$out" <<'PY'
+run python3 - "$source_dir" "$upstream" "$library" "$library_sha" "$pyconfig" "$pyconfig_sha" "$out" "$module_set" <<'PY'
 import hashlib,json,pathlib,sys
-source,upstream,library,library_sha,config,config_sha,out=sys.argv[1:]
+source,upstream,library,library_sha,config,config_sha,out,module_set=sys.argv[1:]
 source,upstream,out=map(pathlib.Path,(source,upstream,out)); m=json.loads((source/'UPSTREAM.json').read_text())
 def sha(path):
     h=hashlib.sha256()
@@ -307,18 +336,20 @@ def sha(path):
         for b in iter(lambda:f.read(1024*1024),b''): h.update(b)
     return h.hexdigest()
 lines=[]
-for e in m['headers']+m['stdlib']+[m['license']]:
+stdlib=m['stdlib']+(m['game_boot_stdlib'] if module_set=='game_boot' else [])
+for e in m['headers']+stdlib+[m['license']]:
     digest=sha(upstream/e['path'])
     if digest!=e['sha256']: raise SystemExit('Pinned source changed during app build')
     lines.append(digest+'  '+e['path'])
 (out/'PYTHON_SOURCE.after.sha256').write_text('\n'.join(lines)+'\n')
 if sha(library)!=library_sha.lower() or sha(config)!=config_sha.lower(): raise SystemExit('Library/config changed during app build')
-if (out/'PYTHON_BASE7_INPUTS.json').exists():
-    base7=json.loads((out/'PYTHON_BASE7_INPUTS.json').read_text())
-    for name,digest in base7['verified'].items():
-        if sha(pathlib.Path(base7['evidence'])/name)!=digest: raise SystemExit('Base7 evidence changed during app build')
-    for name,digest in base7['native_sources'].items():
-        if sha(upstream/name)!=digest: raise SystemExit('Base7 native source changed during app build')
+for filename in ('PYTHON_BASE7_INPUTS.json','PYTHON_GAME_BOOT_INPUTS.json'):
+    if (out/filename).exists():
+        native=json.loads((out/filename).read_text())
+        for name,digest in native['verified'].items():
+            if sha(pathlib.Path(native['evidence'])/name)!=digest: raise SystemExit('Native evidence changed during app build')
+        for name,digest in native['native_sources'].items():
+            if sha(upstream/name)!=digest: raise SystemExit('Native source changed during app build')
 PY
 cmp "$out/PYTHON_SOURCE.before.sha256" "$out/PYTHON_SOURCE.after.sha256"
 (cd "$out/artifacts" && find . -type f -print | sort | while IFS= read -r f; do shasum -a 256 "$f"; done) > "$out/ARTIFACTS.sha256"

@@ -19,6 +19,7 @@ on:
         options:
           - core
           - base7
+          - game_boot
       library_run:
         description: Numeric run ID in this repository containing the verified Python library
         required: true
@@ -77,7 +78,7 @@ jobs:
           mkdir -p "$CI_EVIDENCE"
           die() { printf 'INPUT ERROR: %s\n' "$1" >&2; exit 1; }
           case "$TARGET" in device|simulator) ;; *) die 'Invalid target.' ;; esac
-          case "$MODULE_SET" in core|base7) ;; *) die 'Invalid module set.' ;; esac
+          case "$MODULE_SET" in core|base7|game_boot) ;; *) die 'Invalid module set.' ;; esac
           [[ "$LIBRARY_RUN" =~ ^[1-9][0-9]*$ ]] || die 'Run ID must be a positive decimal integer.'
           [[ "$LIBRARY_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || die 'Attempt must be a positive decimal integer.'
           [[ "$LIBRARY_SHA256" =~ ^[[:xdigit:]]{64}$ ]] || die 'Library SHA256 must be exactly 64 hex digits.'
@@ -193,8 +194,9 @@ jobs:
           receipt=json.loads(files['RECEIPT.json'].read_text())
           if receipt.get('module_set','core') != os.environ['MODULE_SET']:
               raise SystemExit('Library receipt module set differs from requested app mode')
-          if os.environ['MODULE_SET']=='base7':
-              if receipt.get('base7_sources')!='verified' or receipt.get('base7_'+sdk)!='base7-static-verified-not-executed':
+          if os.environ['MODULE_SET'] in ('base7','game_boot'):
+              mode=os.environ['MODULE_SET']
+              if receipt.get(mode+'_sources')!='verified' or receipt.get(mode+'_'+sdk)!=mode+'-static-verified-not-executed':
                   raise SystemExit('Base7 library target was not fully verified')
           expected={'run_id':'ci-'+os.environ['LIBRARY_RUN']+'-'+os.environ['LIBRARY_ATTEMPT'],
                     'cpython_commit':'8d21aa21f2cbc6d50aab3f420bb23be1d081dac4',

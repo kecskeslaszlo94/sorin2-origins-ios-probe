@@ -581,6 +581,11 @@
       "path": "Lib/encodings/latin_1.py",
       "sha256": "b75503e532a27c636477396c855209ff5f3036536d2a4bede0a576c89382b60c",
       "bytes": 1264
+    },
+    {
+      "path": "Lib/encodings/utf_32_be.py",
+      "sha256": "cbba20e1f6d0879c7c4293446c371a9f79e7c90bf3c78a77a9b8fc72b18915dd",
+      "bytes": 930
     }
   ],
   "license": {
@@ -588,5 +593,169 @@
     "sha256": "de4d1f2d2ad5ad0cfd1657a106476b31cb5db5ef9d1ff842b237c0c81f0c8a23"
   },
   "minimum_ios": "15.0",
-  "scope": "Core initialization, sys/codecs/encodings, own C++ built-in, Unicode roundtrip and finalize; no complete stdlib claim"
+  "scope": "Core initialization, sys/codecs/encodings, own C++ built-in, Unicode roundtrip and finalize; no complete stdlib claim",
+  "game_boot_stdlib": [
+    {
+      "path": "Lib/StringIO.py",
+      "sha256": "3651caafb4e466212909dd8fdd6e2973c093014d482e56f7ac3acd3b5f6c1bf8",
+      "bytes": 10662
+    },
+    {
+      "path": "Lib/UserDict.py",
+      "sha256": "3b2e4bcd7b923f1004314bdd5a72cc3dd02e77a458a88fb0069d315246c5c13b",
+      "bytes": 7060
+    },
+    {
+      "path": "Lib/__future__.py",
+      "sha256": "1cdf9043119985c026885bfcdc71b2a36929c537090b2fa94ce4708a503d01b2",
+      "bytes": 4380
+    },
+    {
+      "path": "Lib/_abcoll.py",
+      "sha256": "52651836f992339ce7b422e9cec1272be8760c6aa0fd4cd4ef0a6da7c0839fda",
+      "bytes": 18619
+    },
+    {
+      "path": "Lib/_weakrefset.py",
+      "sha256": "8829970dfa784824940d2bdb1ceaaa4fad4a1902803a7ad78128e30d1125bba9",
+      "bytes": 5911
+    },
+    {
+      "path": "Lib/abc.py",
+      "sha256": "625ee550a5d3d9fdb4250a9aa7f85901f0a3a38051b5b0d01925fbe58ffe6250",
+      "bytes": 7145
+    },
+    {
+      "path": "Lib/copy_reg.py",
+      "sha256": "57995b050c660ec0e6fd58b4f93dea770a4f2e9f90ffbd622d26a534e108a19a",
+      "bytes": 6974
+    },
+    {
+      "path": "Lib/genericpath.py",
+      "sha256": "5aef62be9e2742e682bd7c27bbbd30318d9706ee7a8cbfbafd5d39cefd6b0377",
+      "bytes": 3201
+    },
+    {
+      "path": "Lib/hashlib.py",
+      "sha256": "8aa8f5858227b3f827890cef5ec164b6c13a1ace025414681fa43d49a49a38bb",
+      "bytes": 7842
+    },
+    {
+      "path": "Lib/io.py",
+      "sha256": "6510604cd756764f4cb8f65f2747f8e77cbec104709ba68844f048377e01ac8d",
+      "bytes": 3322
+    },
+    {
+      "path": "Lib/linecache.py",
+      "sha256": "bc6f0633376d403cc262a982d3c967efc504037f9fe91ed18e7e9e1b733e1c56",
+      "bytes": 4027
+    },
+    {
+      "path": "Lib/os.py",
+      "sha256": "b1700c50502f613946f4bc6afaf7abb3a9844b29996184dc5781a01f87036b43",
+      "bytes": 25910
+    },
+    {
+      "path": "Lib/posixpath.py",
+      "sha256": "a7d6409ac83f373adc6340c70cbb3a3228b91796bb546179d8a11387843c7341",
+      "bytes": 14293
+    },
+    {
+      "path": "Lib/random.py",
+      "sha256": "789798fe4bdca163ecbabb49f79ba82aa0aa0c83c05a6b84b3cf86c35b3abc92",
+      "bytes": 32457
+    },
+    {
+      "path": "Lib/stat.py",
+      "sha256": "0b6cc8ca3b5e038eb02eb0e8299b01c9b27b51b45a5df621a426544b3d046d5f",
+      "bytes": 1842
+    },
+    {
+      "path": "Lib/struct.py",
+      "sha256": "a62a8d3e4598c3a9d83dfe5adb1c132b6d9fd82da13bc4d5f4a1d9ccacbb323a",
+      "bytes": 82
+    },
+    {
+      "path": "Lib/tempfile.py",
+      "sha256": "998a652c7f807b0dcc8e24949c88848c48e6819193138bf0135cc7d5fa8d9150",
+      "bytes": 19547
+    },
+    {
+      "path": "Lib/types.py",
+      "sha256": "98d58ed6df33edbc5b2d48ea1df7fdfc8c863e23dc959d7e337a87cc47a50dd1",
+      "bytes": 2094
+    },
+    {
+      "path": "Lib/warnings.py",
+      "sha256": "4247b01167c3ec00d7ce13e9fa3dce833f20f6d7aad5743849bdd27e54c29bf5",
+      "bytes": 14823
+    }
+  ],
+  "game_boot_native": [
+    {
+      "path": "Modules/timemodule.c",
+      "sha256": "3e8340b36f73b9cda5177fadcdcf0f19fc4501a095d159ccfbe0674ffe202c66"
+    },
+    {
+      "path": "Modules/_randommodule.c",
+      "sha256": "8da7a6885357d350abaf799d47fe83b18f7cb088707fadd0d5828b34d996e471"
+    },
+    {
+      "path": "Modules/md5module.c",
+      "sha256": "e1bc9c2166557df0a806964578e600505355063f7cfff0dfe01c6ef3bdfc13a7"
+    },
+    {
+      "path": "Modules/md5.c",
+      "sha256": "1c0c70d60e25ddfea87eb39bde153c21dba364e6c0946031d9d3bea670c45c8f"
+    },
+    {
+      "path": "Modules/md5.h",
+      "sha256": "4b49f97a888e8abd6b501551646a1b02462a1243c30a0150f90ec1afaa4cff3e"
+    },
+    {
+      "path": "Modules/shamodule.c",
+      "sha256": "6dc232fef06af6efb9404d9c67daa0b0ab717381dcd47cb56a0385b00c5a82c9"
+    },
+    {
+      "path": "Modules/sha256module.c",
+      "sha256": "5f97a8a8f164b7a960e78bdf076763537c660077fd7859a425d6404dcba9c5df"
+    },
+    {
+      "path": "Modules/sha512module.c",
+      "sha256": "c20058e8bcdeef51f2c3723c7bc207b551417d44ac9c0da9b292494dbb7bfe33"
+    },
+    {
+      "path": "Modules/_io/_iomodule.c",
+      "sha256": "e872e9a31451812ef95e971333aa81cc7627c6e30fd76163539c101df1f61b50"
+    },
+    {
+      "path": "Modules/_io/bufferedio.c",
+      "sha256": "6499cbfb9fcfdbf053e2bf54bb5d3ec21e394f35f9afb15d8ae545355bcb796b"
+    },
+    {
+      "path": "Modules/_io/bytesio.c",
+      "sha256": "7e0e98321aeb3c7b1c64fe8ba639056ff1891c1398738a80365cdf7706c95a1b"
+    },
+    {
+      "path": "Modules/_io/fileio.c",
+      "sha256": "1177494e6378e9753f097c4ddda9f68108e17c6b9159f7596d5dcc552de92658"
+    },
+    {
+      "path": "Modules/_io/iobase.c",
+      "sha256": "a7a5f8422ddb2582d6113fb198fb088d18c8e74bb8d45cf14350260f22b85e3c"
+    },
+    {
+      "path": "Modules/_io/stringio.c",
+      "sha256": "6ea5042dfc362a040d6d15a2d8e37c3ef53fbe614006380d3ba6715bdf089502"
+    },
+    {
+      "path": "Modules/_io/textio.c",
+      "sha256": "1fc0cc4ef29d9e53b3771c2967000871ae634ca06fed79d686fbf191683b3d20"
+    },
+    {
+      "path": "Modules/_io/_iomodule.h",
+      "sha256": "f113eda6d17174e5273c7f2a687ae7e47d7cb3cb7d69b5ced71eedd7906969cf"
+    }
+  ],
+  "game_boot_scope": "Optional pinned tempfile/io/random/hashlib wrapper closure; 34 native names required; no complete stdlib or game compatibility claim"
 }

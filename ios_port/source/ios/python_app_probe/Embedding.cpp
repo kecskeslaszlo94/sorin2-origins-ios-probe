@@ -5,6 +5,10 @@
 #include <cstdio>
 #include <cstring>
 #include <vector>
+#include <cstdlib>
+#include <limits.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #ifndef ORIGINS_PYTHON_BASE7
 #define ORIGINS_PYTHON_BASE7 0
@@ -12,9 +16,18 @@
 #if ORIGINS_PYTHON_BASE7 != 0 && ORIGINS_PYTHON_BASE7 != 1
 #error ORIGINS_PYTHON_BASE7 must be 0 or 1
 #endif
+#ifndef ORIGINS_PYTHON_GAME_BOOT
+#define ORIGINS_PYTHON_GAME_BOOT 0
+#endif
+#if ORIGINS_PYTHON_GAME_BOOT != 0 && ORIGINS_PYTHON_GAME_BOOT != 1
+#error ORIGINS_PYTHON_GAME_BOOT must be 0 or 1
+#endif
+#if ORIGINS_PYTHON_GAME_BOOT && !ORIGINS_PYTHON_BASE7
+#error game_boot requires all base7 checks
+#endif
 
 namespace {
-const char *const moduleSet = ORIGINS_PYTHON_BASE7 ? "base7" : "core";
+const char *const moduleSet = ORIGINS_PYTHON_GAME_BOOT ? "game_boot" : (ORIGINS_PYTHON_BASE7 ? "base7" : "core");
 // CPython 2.7 stores these char pointers. Keep their buffers for process life.
 std::vector<char> homeStorage;
 std::vector<char> programStorage;
@@ -102,6 +115,22 @@ bool CheckInitialPath(const char *raw, const std::string &home, std::string &det
     }
     return true;
 }
+#if ORIGINS_PYTHON_GAME_BOOT
+bool ApprovedTemporaryDirectory(std::string &path, std::string &details) {
+    const char *home = std::getenv("HOME"), *temporary = std::getenv("TMPDIR");
+    char realHome[PATH_MAX], realTemporary[PATH_MAX];
+    struct stat status;
+    if (!home || !temporary || !realpath(home, realHome) || !realpath(temporary, realTemporary) ||
+        std::strcmp(realHome, realTemporary) == 0 || !BundlePath(realTemporary, realHome) ||
+        stat(realTemporary, &status) != 0 || !S_ISDIR(status.st_mode) ||
+        access(realTemporary, W_OK | X_OK) != 0) {
+        details = "Nincs igazolt, írható appkonténeren belüli temp könyvtár.";
+        return false;
+    }
+    path = realTemporary;
+    return true;
+}
+#endif
 } // namespace
 
 PyMODINIT_FUNC initorigins_probe(void) {
@@ -119,6 +148,10 @@ PythonProbeResult RunPythonProbe(const std::string &home, const std::string &pro
         result.details = "Érvénytelen csomagon belüli PythonHome.";
         return result;
     }
+#if ORIGINS_PYTHON_GAME_BOOT
+    std::string temporaryDirectory;
+    if (!ApprovedTemporaryDirectory(temporaryDirectory, result.details)) return result;
+#endif
     homeStorage.assign(home.begin(), home.end()); homeStorage.push_back('\0');
     programStorage.assign(program.begin(), program.end()); programStorage.push_back('\0');
     Py_NoSiteFlag = 1;
@@ -154,6 +187,13 @@ PythonProbeResult RunPythonProbe(const std::string &home, const std::string &pro
         ok = mode && PySys_SetObject("_origins_probe_module_set", mode) == 0;
         Py_XDECREF(mode);
     }
+#if ORIGINS_PYTHON_GAME_BOOT
+    if (ok) {
+        PyObject *temporary = PyString_FromString(temporaryDirectory.c_str());
+        ok = temporary && PySys_SetObject("_origins_probe_temp_dir", temporary) == 0;
+        Py_XDECREF(temporary);
+    }
+#endif
     if (ok) { module = PyImport_ImportModule("probe_smoke"); ok = module != nullptr; }
     if (ok) { summary = PyObject_GetAttrString(module, "RESULT"); ok = summary != nullptr; }
     if (ok && (!PyDict_Check(summary) || bridgeCalls != 2)) {
@@ -177,10 +217,19 @@ PythonProbeResult RunPythonProbe(const std::string &home, const std::string &pro
         ok = false;
     }
 #endif
+#if ORIGINS_PYTHON_GAME_BOOT
+    if (ok && PyDict_GetItemString(summary, "game_boot_passed") != Py_True) {
+        PyErr_SetString(PyExc_AssertionError, "All game_boot wrapper and sandbox checks are required");
+        ok = false;
+    }
+#endif
     if (ok) {
         result.details = "CPython 2.7.18: init + sys/codecs/encodings + C++ hívás + Unicode körút PASS.\n";
 #if ORIGINS_PYTHON_BASE7
         result.details += "Hét natív modul közvetlen API-ellenőrzése PASS.\n";
+#endif
+#if ORIGINS_PYTHON_GAME_BOOT
+        result.details += "Hash/idő/random/io/sandbox-temp próba PASS.\n";
 #endif
         result.details += Text(summary);
     } else result.details = "Python-hiba:\n" + FetchException();

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Own Python 2.7 smoke: no game data, filesystem writes, network or site."""
+"""Own Python 2.7 smoke; game_boot writes only to its approved sandbox temp."""
 import sys
 import codecs
 import encodings
@@ -16,9 +16,11 @@ assert decoded == text
 assert origins_probe.echo_unicode(decoded) == text
 assert origins_probe.add(19, 23) == 42
 module_set = getattr(sys, '_origins_probe_module_set', 'core')
-assert module_set in ('core', 'base7')
+assert module_set in ('core', 'base7', 'game_boot')
 base7_passed = False
-if module_set == 'base7':
+game_boot_passed = False
+game_boot_modules = ''
+if module_set in ('base7', 'game_boot'):
     # Direct native APIs only; no extra stdlib wrapper or additional C++ calls.
     import math
     import _struct
@@ -52,8 +54,91 @@ if module_set == 'base7':
     assert zlib.decompress(zlib.compress(binary)) == binary
     assert (zlib.crc32('123456789') & 0xffffffff) == 0xcbf43926
     base7_passed = True
+if module_set == 'game_boot':
+    import time
+    import hashlib
+    import random
+    import io
+    import tempfile
+    import os
+    for name in ('time', '_random', '_md5', '_sha', '_sha256', '_sha512', '_io'):
+        assert name in sys.builtin_module_names
+    assert '_hashlib' not in sys.modules
+    vectors = {
+        'md5': '900150983cd24fb0d6963f7d28e17f72',
+        'sha1': 'a9993e364706816aba3e25717850c26c9cd0d89d',
+        'sha224': '23097d223405d8228642a477bda255b32aadbce4bda0b3f7e36c9da7',
+        'sha256': 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+        'sha384': 'cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7',
+        'sha512': 'ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f'
+    }
+    for name, expected in vectors.items():
+        assert hashlib.new(name, 'abc').hexdigest() == expected
+    assert time.time() > 0.0
+    before_clock = time.clock()
+    time.sleep(0.001)
+    assert time.clock() >= before_clock
+    assert time.strftime('%Y-%m-%d', time.gmtime(0)) == '1970-01-01'
+    first = random.Random(123456)
+    second = random.Random(123456)
+    assert [first.random() for unused in range(8)] == [second.random() for unused in range(8)]
+    assert 0 <= first.getrandbits(31) < (1 << 31)
+    assert 3 <= first.randrange(3, 8) < 8
+    assert len(os.urandom(16)) == 16
+    assert 0.0 <= random.Random().random() < 1.0
+    stream = io.BytesIO(binary)
+    assert stream.read() == binary
+    stream.close()
+    try:
+        stream.read()
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('closed BytesIO did not fail')
+    stream = io.StringIO(u'árvíz')
+    assert stream.read() == u'árvíz'
+    stream.close()
+    approved_temp = getattr(sys, '_origins_probe_temp_dir', None)
+    assert approved_temp and os.path.isdir(approved_temp)
+    old_temp = tempfile.tempdir
+    directory = None
+    try:
+        tempfile.tempdir = approved_temp
+        directory = tempfile.mkdtemp(prefix='origins-python-probe-', dir=approved_temp)
+        with tempfile.TemporaryFile(mode='w+b', dir=directory) as handle:
+            handle.write(binary)
+            handle.seek(0)
+            assert handle.read() == binary
+            handle.seek(0)
+            handle.truncate(3)
+            handle.seek(0)
+            assert handle.read() == binary[:3]
+        assert not os.listdir(directory)
+    finally:
+        tempfile.tempdir = old_temp
+        if directory is not None:
+            os.rmdir(directory)
+    assert not os.path.exists(directory)
+    loaded = []
+    lib_root = os.path.realpath(sys.path[0]) + os.sep
+    for name, module in sys.modules.items():
+        path = getattr(module, '__file__', None)
+        if path and name != __name__:
+            assert os.path.realpath(path).startswith(lib_root)
+            loaded.append(name)
+    game_boot_modules = ', '.join(sorted(loaded))
+    game_boot_passed = True
+# Reject accidental imports from higher modes, including on a superset host lib.
+next_native = ('time', '_random', '_md5', '_sha', '_sha256', '_sha512', '_io')
+if module_set == 'core':
+    for name in ('math', '_struct', 'binascii', '_collections', 'itertools', '_functools', 'zlib') + next_native:
+        assert name not in sys.modules
+elif module_set == 'base7':
+    for name in next_native:
+        assert name not in sys.modules
 RESULT = {'passed': True, 'utf8_bytes': len(encoded), 'unicode_units': len(text),
           'imports': 'sys, codecs, encodings, origins_probe', 'bridge_calls': 2,
           'module_set': module_set, 'base7_passed': base7_passed,
+          'game_boot_passed': game_boot_passed, 'game_boot_modules': game_boot_modules,
           'native_checks': 'math, _struct, binascii, _collections, itertools, _functools, zlib'
                            if base7_passed else ''}
