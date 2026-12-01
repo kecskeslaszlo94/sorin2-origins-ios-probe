@@ -168,9 +168,9 @@ for symbol in _Py_InitializeEx _Py_Finalize _PyImport_AppendInittab _init_codecs
     grep -Eq "[[:space:]]${symbol}$" "$out/ARCHIVE_SYMBOLS.txt" || die "Required real built-in/API symbol missing: $symbol"
 done
 app="$out/OriginsPythonProbe.app"
-run "$clang" -target "$triple" -isysroot "$sdk_path" -std=c++17 -O2 -Wall -Wextra \
+run "$clang" -target "$triple" -isysroot "$sdk_path" -std=c++14 -O2 -Wall -Wextra \
     -I "$out/include" -c "$source_dir/Embedding.cpp" -o "$out/Embedding.o"
-run "$clang" -target "$triple" -isysroot "$sdk_path" -std=c++17 -fobjc-arc -O2 -Wall -Wextra \
+run "$clang" -target "$triple" -isysroot "$sdk_path" -std=c++14 -fobjc-arc -O2 -Wall -Wextra \
     -I "$out/include" -c "$source_dir/main.mm" -o "$out/main.o"
 # Both measured iOS target configs request -ldl and CoreFoundation. Keep these
 # explicit; do not rely on UIKit/Foundation transitive linkage or host LIBS.
