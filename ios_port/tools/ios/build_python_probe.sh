@@ -10,6 +10,7 @@ Usage: bash tools/ios/build_python_probe.sh --run-id NEW_IDENTIFIER [--module-se
        bash tools/ios/build_python_probe.sh --help
 
 Requires macOS, full Xcode, Apple Clang, both iOS SDKs, Git and Make.
+Supports native ARM64 or Intel x86_64 hosts; both iOS targets remain ARM64.
 Measures device and simulator ABIs before the reviewed CPython host/target probe.
 Exit 1: a measured ABI, bootstrap, configure, library or verification failure.
 Exit 0: both static libraries verified; still NOT an iOS interpreter runtime validation.
@@ -107,6 +108,9 @@ simulator_sdk=
 simulator_clang=
 simulator_ready=no
 host_python=
+host_machine=unknown
+host_arch_name=unknown
+host_binary_status=not-run
 curated_logs=()
 # Shared machinery; default names preserve the original base7 evidence layout.
 module_dir=base7
@@ -164,6 +168,19 @@ run_capture() {
 
 set_base7_status() {
     if [ "$platform" = iphoneos ]; then base7_device_status=$1; else base7_simulator_status=$1; fi
+}
+
+verify_host_binaries() {
+    local kind binary
+    host_binary_status=checking
+    for kind in python pgen; do
+        if [ "$kind" = python ]; then binary=$host_python; else binary="$out/host/Parser/pgen"; fi
+        [ -f "$binary" ] && [ -x "$binary" ] && [ ! -L "$binary" ] || return 1
+        run_capture "host-$kind-architecture" "$root" xcrun lipo -archs "$binary"
+        [ "$last_rc" -eq 0 ] && [ "$(cat "$evidence/logs/host-$kind-architecture.log")" = "$host_machine" ] || return 1
+    done
+    host_binary_status=verified-native-host
+    return 0
 }
 
 check_base7_setup() {
@@ -393,6 +410,9 @@ finalize() {
   "abi_device": "$abi_device",
   "abi_simulator": "$abi_simulator",
   "host_bootstrap": "$host_status",
+  "host_architecture": "$host_machine",
+  "host_arch_command": "$host_arch_name",
+  "host_binary_architecture": "$host_binary_status",
   "iphoneos_configure_and_static_library": "$device_status",
   "iphonesimulator_configure_and_static_library": "$simulator_status",
   "target_summary": "$target_status",
@@ -471,11 +491,25 @@ run_capture pin-json-tree "$root" plutil -extract tree raw -o - "$root/source/io
 
 run_capture macos "$root" sw_vers
 run_capture machine "$root" uname -m
-[ "$last_rc" -eq 0 ] && [ "$(cat "$evidence/logs/machine.log")" = arm64 ] || die 'Host patch requires a native ARM64 Mac.'
+[ "$last_rc" -eq 0 ] || die 'Cannot measure host architecture.'
+host_machine=$(cat "$evidence/logs/machine.log")
+case "$host_machine" in arm64|x86_64) ;; *) die 'Native ARM64 or Intel x86_64 macOS host required.' ;; esac
 run_capture host-arch "$root" /usr/bin/arch
-[ "$last_rc" -eq 0 ] && [ "$(cat "$evidence/logs/host-arch.log")" = arm64 ] || die 'Host patch requires /usr/bin/arch = arm64.'
+[ "$last_rc" -eq 0 ] || die 'Cannot measure /usr/bin/arch.'
+host_arch_name=$(cat "$evidence/logs/host-arch.log")
+# The pinned native Darwin configure maps arch=i386 plus 64-bit long to x86_64.
+# Its existing Intel branch is retained by the additive host-arm64 patch.
+case "$host_machine:$host_arch_name" in
+    arm64:arm64|x86_64:i386) ;;
+    *) die 'Host arch names do not match a reviewed native configure branch.' ;;
+esac
+case "${EXPECTED_HOST_ARCH:-}" in
+    '') ;;
+    arm64|x86_64) [ "$host_machine" = "$EXPECTED_HOST_ARCH" ] || die 'Runner architecture differs from selected host.' ;;
+    *) die 'Invalid expected host architecture.' ;;
+esac
 run_capture host-long-bit "$root" getconf LONG_BIT
-[ "$last_rc" -eq 0 ] && [ "$(cat "$evidence/logs/host-long-bit.log")" = 64 ] || die 'Host patch requires a 64-bit process.'
+[ "$last_rc" -eq 0 ] && [ "$(cat "$evidence/logs/host-long-bit.log")" = 64 ] || die 'Host requires a 64-bit process.'
 run_capture xcode-select "$root" xcode-select -p
 run_capture xcode "$root" xcodebuild -version
 run_capture git-version "$root" git --version
@@ -642,9 +676,14 @@ MAKE
             if [ "$last_rc" -eq 0 ]; then
                 host_python="$out/host/$host_executable"
                 [ -f "$host_python" ] && [ -x "$host_python" ] && [ ! -L "$host_python" ] || die 'Configured host executable is not a regular executable file.'
-                run_capture host-smoke "$out/host" env -u PYTHONHOME -u PYTHONSTARTUP PYTHONPATH="$src/Lib" \
-                    "$host_python" -B -S -c 'import sys, codecs, encodings; assert sys.version_info[:3] == (2,7,18); assert codecs.decode("\xc5\x91", "utf-8") == u"\u0151"; print(sys.version); print("host-codecs-ok")'
-                if [ "$last_rc" -eq 0 ]; then host_status=bootstrapped-host-only; else host_status=smoke-failed; fi
+                if verify_host_binaries; then
+                    run_capture host-smoke "$out/host" env -u PYTHONHOME -u PYTHONSTARTUP PYTHONPATH="$src/Lib" \
+                        "$host_python" -B -S -c 'import sys, codecs, encodings; assert sys.version_info[:3] == (2,7,18); assert codecs.decode("\xc5\x91", "utf-8") == u"\u0151"; print(sys.version); print("host-codecs-ok")'
+                    if [ "$last_rc" -eq 0 ]; then host_status=bootstrapped-host-only; else host_status=smoke-failed; fi
+                else
+                    host_binary_status=architecture-mismatch
+                    host_status=architecture-failed
+                fi
             else
                 host_status=make-failed
             fi

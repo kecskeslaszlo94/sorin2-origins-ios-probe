@@ -12,6 +12,14 @@ on:
           - core
           - base7
           - game_boot
+      host:
+        description: Native build host (both iOS targets remain ARM64)
+        required: false
+        default: arm64
+        type: choice
+        options:
+          - arm64
+          - intel
 
 permissions:
   contents: read
@@ -19,10 +27,11 @@ permissions:
 jobs:
   python-stock-diagnostic:
     if: ${{ github.event.repository.private == false }}
-    runs-on: macos-15
+    runs-on: ${{ inputs.host == 'intel' && 'macos-26-intel' || 'macos-15' }}
     timeout-minutes: 20
     env:
       MODULE_SET: ${{ inputs.module_set || 'core' }}
+      EXPECTED_HOST_ARCH: ${{ inputs.host == 'intel' && 'x86_64' || 'arm64' }}
     defaults:
       run:
         working-directory: ios_port
